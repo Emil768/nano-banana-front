@@ -107,7 +107,7 @@
 
   function openPlans() {
     closeDrawer();
-    void openBillingModal({ silentPricingErrors: true });
+    void openBillingModal({ silentPricingErrors: true, source: "assistant" });
   }
 
   let openedAt = 0; // только что открыли диалог — картинки догружаются, держим низ

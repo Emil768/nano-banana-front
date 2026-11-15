@@ -1,3 +1,15 @@
+/** Цели Яндекс.Метрики. Тихо молчит, если счётчик заблокирован. */
+function trackGoal(goal, params) {
+  try {
+    if (typeof window.ym === "function") {
+      window.ym(YM_COUNTER_ID, "reachGoal", goal, params);
+    }
+  } catch {
+    /* метрика не должна ломать сайт */
+  }
+}
+window.trackGoal = trackGoal;
+
 function bindSmoothScroll() {
   document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
     anchor.addEventListener("click", (event) => {
@@ -38,12 +50,15 @@ function bindPricingButtons() {
     button.addEventListener("click", () => {
       void openBillingModal({
         silentPricingErrors: true,
+        source: "pricing",
         preferredPrice: Number(button.getAttribute("data-plan-price")),
       });
     });
   });
 }
 
+/** Счётчик Яндекс.Метрики — тот же, что в src/layout.html. */
+const YM_COUNTER_ID = 106429810;
 const NANO_TOKEN_KEY = "nano_session_token";
 let lastAuthMe = null;
 let lastAuthMeAt = 0;
@@ -407,7 +422,7 @@ function renderHeaderAuthed(root, data) {
   topup.textContent = "Пополнить";
   topup.addEventListener("click", () => {
     closeSidebar();
-    void openBillingModal({ silentPricingErrors: true });
+    void openBillingModal({ silentPricingErrors: true, source: "account" });
   });
 
   const logout = document.createElement("button");
@@ -466,7 +481,7 @@ function renderMobileAuth(data) {
     button.textContent = `${getAuthBalance(data)} ⚡`;
     button.setAttribute("aria-label", "Баланс генераций — пополнить");
     button.addEventListener("click", () => {
-      void openBillingModal({ silentPricingErrors: true });
+      void openBillingModal({ silentPricingErrors: true, source: "balance" });
     });
   } else {
     button.textContent = "Войти";
@@ -803,6 +818,7 @@ async function applyPromoCode(rawCode) {
     });
 
     if (!response.ok || !data?.valid || !Number(data?.promo?.percent)) {
+      trackGoal("promo_fail");
       appliedPromo = null;
       showPromoFormState();
       setPromoMessage("Неверный промокод", "error");
@@ -815,6 +831,7 @@ async function applyPromoCode(rawCode) {
       percent: Number(data.promo.percent),
     };
     showPromoAppliedState();
+    trackGoal("promo_ok", { promo: appliedPromo.code });
     setPromoMessage(`Промокод применён −${appliedPromo.percent}%`, "success");
     renderPricingPlans();
     return true;
@@ -843,6 +860,7 @@ function bindPromoControls() {
     if (!activeSitePromo) return;
     void openBillingModal({
       silentPricingErrors: true,
+      source: "promo_pill",
       promoCode: activeSitePromo.code,
     });
   });
@@ -913,6 +931,7 @@ async function openBillingModal(options = {}) {
 
   billingModal.classList.remove("hidden");
   billingModal.setAttribute("aria-hidden", "false");
+  trackGoal("billing_open", { source: options.source || "other" });
   await loadPricingPlans(options);
 
   // Пришли по клику на пилюлю — код уже включён и применён.
@@ -1047,6 +1066,9 @@ function renderPricingPlans() {
     `;
 
     button.addEventListener("click", () => {
+      if (selectedPlanId !== planId) {
+        trackGoal("billing_plan_select", { plan: planId });
+      }
       selectedPlanId = planId;
       renderPricingPlans();
     });
@@ -1063,6 +1085,12 @@ function renderPricingPlans() {
 async function handlePayClick() {
   if (isPricingLoading) return;
   if (!selectedPlanId) return;
+
+  const payParams = {
+    plan: selectedPlanId,
+    promo: appliedPromo?.code || "none",
+  };
+  trackGoal("billing_pay_click", payParams);
 
   if (billingPayButton) {
     billingPayButton.disabled = true;
@@ -1087,8 +1115,12 @@ async function handlePayClick() {
       throw new Error("Провайдер не вернул ссылку на оплату.");
     }
 
+    trackGoal("billing_pay_redirect", payParams);
+    // Даём Метрике ~300 мс отправить цель до ухода со страницы
+    await new Promise((resolve) => setTimeout(resolve, 300));
     window.location.href = data.paymentUrl;
   } catch (error) {
+    trackGoal("billing_pay_error", payParams);
     setBillingError(error?.message || "Ошибка оплаты.");
   } finally {
     if (billingPayButton) {
@@ -1849,6 +1881,9 @@ function bindHomeGenerator() {
       promptEl.setCustomValidity("");
     }
 
+    const genParams = { type: PAGE_GEN === "bg" ? "bg" : "photo", page: PAGE_GEN };
+    trackGoal("gen_click", genParams);
+
     setLoading(true);
     resetHomeResult();
     setHomeStatus("Генерация на сервере: обычно до 1–2 минут…", "info");
@@ -1861,6 +1896,7 @@ function bindHomeGenerator() {
         result?.status === 401 ||
         result?.status === 403
       ) {
+        trackGoal("gen_need_auth", genParams);
         setHomeStatus("\u00A0", "info");
         openAuthModal();
         void refreshSiteHeaderAuth();
@@ -1871,8 +1907,9 @@ function bindHomeGenerator() {
         result?.status === 402 ||
         result?.data?.code === "INSUFFICIENT_BALANCE"
       ) {
+        trackGoal("gen_no_balance", genParams);
         setHomeStatus("\u00A0", "info");
-        void openBillingModal({ silentPricingErrors: true });
+        void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
         return;
       }
 
@@ -1881,6 +1918,7 @@ function bindHomeGenerator() {
         (result?.data?.code === "GENERATION_SAFETY" ||
           result?.data?.code === "MISSING_IMAGE_DATA")
       ) {
+        trackGoal("gen_error", { ...genParams, reason: "safety" });
         window.showToast(
           result?.data?.error || "Запрос не выполнен.",
           "error"
@@ -1889,6 +1927,7 @@ function bindHomeGenerator() {
       }
 
       if (result?.status === 422) {
+        trackGoal("gen_error", { ...genParams, reason: "validation" });
         window.showToast(
           result?.data?.error || "Запрос не прошёл проверку.",
           "error"
@@ -1897,6 +1936,7 @@ function bindHomeGenerator() {
       }
 
       if (!result || !result.ok) {
+        trackGoal("gen_error", { ...genParams, reason: `http_${result?.status || 0}` });
         const msg = resolveHomeGenerationErrorMessage(
           result?.data,
           result?.status
@@ -1917,6 +1957,7 @@ function bindHomeGenerator() {
 
       const first = extractFirstImagePayload(result.data);
       if (!first) {
+        trackGoal("gen_error", { ...genParams, reason: "empty" });
         window.showToast(
           "Сервер не вернул изображение. Попробуйте ещё раз.",
           "error"
@@ -1944,10 +1985,12 @@ function bindHomeGenerator() {
         downloadLink.classList.remove("hidden");
       }
 
+      trackGoal("gen_success", genParams);
       showHomeResultPanel("photo");
       openResultModal(dataUrl);
       void refreshSiteHeaderAuth();
     } catch (error) {
+      trackGoal("gen_error", { ...genParams, reason: "network" });
       const raw = String(error?.message || "");
       const netFail = /failed to fetch|load failed|network/i.test(
         raw.toLowerCase()
@@ -1977,6 +2020,9 @@ function bindHomeGenerator() {
       return;
     }
 
+    const genParams = { type: "video", page: PAGE_GEN, duration: homeVideoDuration };
+    trackGoal("gen_click", genParams);
+
     setLoading(true);
     resetHomeResult();
     setHomeStatus("Создаём задачу на видео…", "info");
@@ -1989,6 +2035,7 @@ function bindHomeGenerator() {
         start?.status === 401 ||
         start?.status === 403
       ) {
+        trackGoal("gen_need_auth", genParams);
         setHomeStatus(" ", "info");
         openAuthModal();
         void refreshSiteHeaderAuth();
@@ -1999,12 +2046,14 @@ function bindHomeGenerator() {
         start?.status === 402 ||
         start?.data?.code === "INSUFFICIENT_BALANCE"
       ) {
+        trackGoal("gen_no_balance", genParams);
         setHomeStatus(" ", "info");
-        void openBillingModal({ silentPricingErrors: true });
+        void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
         return;
       }
 
       if (start?.status === 422) {
+        trackGoal("gen_error", { ...genParams, reason: "validation" });
         window.showToast(
           start?.data?.error || "Запрос не прошёл проверку.",
           "error"
@@ -2013,6 +2062,7 @@ function bindHomeGenerator() {
       }
 
       if (!start || !start.ok) {
+        trackGoal("gen_error", { ...genParams, reason: `http_${start?.status || 0}` });
         window.showToast(
           start?.data?.error || "Не удалось запустить генерацию видео.",
           "error"
@@ -2031,6 +2081,7 @@ function bindHomeGenerator() {
       const result = await pollHomeVideoStatus(taskId);
 
       if (result?.timedOut) {
+        trackGoal("gen_error", { ...genParams, reason: "timeout" });
         setHomeStatus(" ", "info");
         window.showToast(
           "Превышено время ожидания видео. Попробуйте проверить позже.",
@@ -2053,17 +2104,22 @@ function bindHomeGenerator() {
         downloadLink.classList.remove("hidden");
       }
 
-      if (result?.videoUrl) showHomeResultPanel("video");
+      if (result?.videoUrl) {
+        trackGoal("gen_success", genParams);
+        showHomeResultPanel("video");
+      }
       void refreshSiteHeaderAuth();
     } catch (error) {
       const msg = String(error?.message || "");
       if (msg === "INSUFFICIENT_BALANCE") {
-        void openBillingModal({ silentPricingErrors: true });
+        trackGoal("gen_no_balance", genParams);
+        void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
         window.showToast(
           "Недостаточно генераций. Пополните баланс.",
           "warning"
         );
       } else {
+        trackGoal("gen_error", { ...genParams, reason: "video_failed" });
         window.showToast(msg || "Ошибка генерации видео.", "error");
       }
     } finally {
