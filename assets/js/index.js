@@ -63,6 +63,8 @@ const NANO_TOKEN_KEY = "nano_session_token";
 let lastAuthMe = null;
 let lastAuthMeAt = 0;
 let authMeInFlight = null;
+/** С каким токеном получен lastAuthMe / идёт authMeInFlight. */
+let authMeToken = null;
 const HOME_MAX_IMAGES = 4;
 const HOME_MAX_BASE64_SIZE = 18 * 1024 * 1024;
 let homeSelectedFiles = [];
@@ -1379,54 +1381,48 @@ async function initNewsModal() {
 
 async function fetchAuthMeCached({ maxAgeMs = 15000 } = {}) {
   const now = Date.now();
-  if (lastAuthMeAt && now - lastAuthMeAt <= maxAgeMs) return lastAuthMe;
-  if (authMeInFlight) return authMeInFlight;
-
   const token = getSessionToken();
+  // Токен сменился (только что вошли) — старый ответ и запрос в полёте не годятся
+  const sameToken = token === authMeToken;
+  if (sameToken && lastAuthMeAt && now - lastAuthMeAt <= maxAgeMs) return lastAuthMe;
+  if (sameToken && authMeInFlight) return authMeInFlight;
+  authMeToken = token;
+
   const headers = new Headers();
   headers.set("Accept", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  authMeInFlight = (async () => {
+  const request = (async () => {
+    let result = null;
     try {
       const response = await fetch(`${apiBase()}/auth/me`, {
         method: "GET",
         credentials: "include",
         headers,
       });
-
-      if (response.status === 401 || response.status === 403) {
-        lastAuthMe = null;
-        lastAuthMeAt = Date.now();
-        return null;
+      if (response.ok) {
+        try {
+          const data = await response.json();
+          result = data && typeof data === "object" ? data : null;
+        } catch {
+          result = null;
+        }
       }
-
-      if (!response.ok) {
-        lastAuthMe = null;
-        lastAuthMeAt = Date.now();
-        return null;
-      }
-
-      let data = null;
-      try {
-        data = await response.json();
-      } catch {
-        data = null;
-      }
-
-      lastAuthMe = data && typeof data === "object" ? data : null;
-      lastAuthMeAt = Date.now();
-      return lastAuthMe;
     } catch {
-      lastAuthMe = null;
-      lastAuthMeAt = Date.now();
-      return null;
-    } finally {
-      authMeInFlight = null;
+      result = null;
     }
+
+    // Пока шёл запрос, токен могли сменить — тогда кеш не трогаем
+    if (authMeToken === token) {
+      lastAuthMe = result;
+      lastAuthMeAt = Date.now();
+    }
+    if (authMeInFlight === request) authMeInFlight = null;
+    return result;
   })();
 
-  return authMeInFlight;
+  authMeInFlight = request;
+  return request;
 }
 
 async function refreshSiteHeaderAuth() {
@@ -2320,6 +2316,8 @@ function bindFaqAccordion() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  // Сначала забираем ?session= после входа — иначе ранние /auth/me уйдут без токена
+  captureSessionTokenFromUrl();
   bindSmoothScroll();
   bindSectionsRevealAnimation();
   bindPricingButtons();
