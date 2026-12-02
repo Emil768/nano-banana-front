@@ -1032,6 +1032,15 @@ function renderPricingPlans() {
     const finalPrice = planFinalPrice(plan);
     const hasDiscount = finalPrice < priceRub;
     const perGeneration = generations > 0 ? finalPrice / generations : 0;
+    const assistantLines = plan?.assistant_lines?.length
+      ? plan.assistant_lines
+      : [plan?.assistant_text].filter(Boolean);
+    const assistantRows = assistantLines.map((line, index) => {
+      const cls = plan?.assistant_tier && index >= 2 && index === assistantLines.length - 1
+        ? "billing-plan__reset"
+        : "";
+      return `<span${cls ? ` class="${cls}"` : ""}>${escapeHtml(line)}</span>`;
+    }).join("");
 
     const button = document.createElement("button");
     button.type = "button";
@@ -1046,10 +1055,10 @@ function renderPricingPlans() {
           perGeneration
         )} ₽ за генерацию</span>
         ${
-          plan?.assistant_text
+          assistantLines.length
             ? `<span class="billing-plan__ai${
                 plan?.assistant_tier ? " is-tier" : ""
-              }">${escapeHtml(plan.assistant_text)}</span>`
+              }"><span class="billing-plan__ai-lines">${assistantRows}</span></span>`
             : ""
         }
       </span>
