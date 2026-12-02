@@ -578,8 +578,10 @@
         void downloadImage(url);
       }),
       button("b b--g", "Ещё вариант", () => {
-        if (sending || blocked) return;
-        void send("Сделай ещё вариант этой картинки");
+        if (sending) return;
+        // Повтор того же запроса напрямую (тот же промт и фото), без модели: −1 генерация
+        if (id) void variant(id, card, aspect_ratio);
+        else if (!blocked) void send("Сделай ещё вариант этой картинки");
       })
     );
     meta.appendChild(actions);
@@ -635,6 +637,38 @@
       }
     } catch {
       gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () => conversationId && void openConversation(conversationId), "Обновить чат");
+    } finally {
+      sending = false;
+      updateSendButton();
+    }
+  }
+
+  /** «Ещё вариант»: новая карточка под текущей, генерация по тому же запросу. */
+  async function variant(id, card, aspect_ratio) {
+    if (sending || !id) return;
+    sending = true;
+    updateSendButton();
+    const gen = genCard({ aspect_ratio });
+    card.after(gen.el);
+    scrollToBottom(true);
+    try {
+      const { ok, status, data } = await api(`/api/assistant/messages/${encodeURIComponent(id)}/regenerate`, {
+        method: "POST",
+        body: "{}",
+      });
+      if (data?.balance != null) setBalance(data.balance);
+      if (ok) gen.done(data.image);
+      else if (status === 402) {
+        gen.el.replaceWith(
+          noteCard("Не хватает генераций", "Картинка стоит 1 генерацию. Ничего не списано.", ["Пополнить", openPlans])
+        );
+      } else gen.fail(undefined, () => {
+        gen.el.remove();
+        void variant(id, card, aspect_ratio);
+      });
+    } catch {
+      gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () =>
+        conversationId && void openConversation(conversationId), "Обновить чат");
     } finally {
       sending = false;
       updateSendButton();
@@ -884,6 +918,7 @@
         lastBot = null;
       } else if (m.role === "assistant") {
         lastBot = addBotMessage(m.content);
+        (m.files || []).forEach((file) => lastBot.body.appendChild(generatedFileCard(file)));
       } else if (m.role === "image") {
         if (!lastBot) lastBot = addBotMessage("");
         lastBot.body.appendChild(m.expired ? expiredImageCard(m) : imageCard(m));
@@ -968,11 +1003,48 @@
     const ic = el("span", "asst-file__ic");
     ic.innerHTML = FILE_ICON;
     const info = el("span", "asst-file__info");
-    info.append(el("span", "asst-file__name", f.name));
+    const name = el("span", "asst-file__name", f.name);
+    name.title = f.name;
+    info.append(name);
     const meta = [formatSize(f.size), f.truncated ? "прочитана часть" : ""].filter(Boolean).join(" · ");
     info.append(el("span", "asst-file__meta", meta));
     chip.append(ic, info);
     return chip;
+  }
+
+  function generatedFileCard(file) {
+    const card = fileChip(file, "asst-file--generated");
+    if (!file.download_path) {
+      card.append(el("span", "asst-file__meta", "Срок хранения истёк"));
+      return card;
+    }
+    const download = button("b asst-file__download", "Скачать", async () => {
+      download.disabled = true;
+      try {
+        const response = await fetch(`${apiBase()}${file.download_path}`, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
+        if (!response.ok) {
+          showToast(response.status === 404 ? "Файл больше недоступен" : "Не удалось скачать файл");
+          return;
+        }
+        const href = URL.createObjectURL(await response.blob());
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 2000);
+      } catch {
+        showToast("Не удалось скачать файл");
+      } finally {
+        download.disabled = false;
+      }
+    });
+    card.append(download);
+    return card;
   }
 
   function renderAttachments() {
@@ -1188,6 +1260,10 @@
           setBalance(data.balance);
           scrollToBottom(true);
         },
+        file(data) {
+          ensureBot().body.appendChild(generatedFileCard(data));
+          scrollToBottom(true);
+        },
         tool_error(data) {
           const b = ensureBot();
           if (data.balance != null) setBalance(data.balance);
@@ -1220,7 +1296,7 @@
             gen.fail(undefined, () => void retryGeneration(gen, args, convId));
             bot.gen = null;
           }
-          if (bot && !(bot.textEl.dataset.raw || "").trim() && !bot.body.querySelector(".asst-img, .asst-note")) bot.row.remove();
+          if (bot && !(bot.textEl.dataset.raw || "").trim() && !bot.body.querySelector(".asst-img, .asst-note, .asst-file--generated")) bot.row.remove();
           setBalance(data.balance);
           lastState = data.state;
           renderUsage(data.state);
