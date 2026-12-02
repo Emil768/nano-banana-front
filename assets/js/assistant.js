@@ -1358,28 +1358,36 @@
     let buffer = "";
     const dispatch = (block) => {
       let event = "message";
-      let data = "";
+      const data = [];
       block.split("\n").forEach((line) => {
         if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data += line.slice(5).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
       });
-      if (!data || !handlers[event]) return;
+      if (!data.length || !handlers[event]) return;
       try {
-        handlers[event](JSON.parse(data));
+        handlers[event](JSON.parse(data.join("\n")));
       } catch (error) {
         console.error("assistant stream event error", event, error);
       }
     };
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+
+    function consume(chunk, final = false) {
+      buffer += chunk;
+      // Концевой CR может быть первой половиной CRLF на границе чанков.
+      buffer = buffer.replace(final ? /\r\n?/g : /\r\n|\r(?!$)/g, "\n");
       let index;
       while ((index = buffer.indexOf("\n\n")) !== -1) {
         dispatch(buffer.slice(0, index));
         buffer = buffer.slice(index + 2);
       }
     }
+
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      consume(decoder.decode(value, { stream: true }));
+    }
+    consume(decoder.decode(), true);
     if (buffer.trim()) dispatch(buffer);
   }
 
