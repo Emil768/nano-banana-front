@@ -3,9 +3,9 @@
   "trial_units": 100000,
   "tier_days": 30,
   "plans": [
-    { "name": "Старт", "price": 99, "generations": 10, "sub": "Попробовать" },
-    { "name": "Профи", "price": 499, "generations": 55, "discount": "−8% за штуку", "assistant_units": 75000, "window_hours": 3 },
-    { "name": "Мега", "price": 999, "generations": 120, "discount": "−16% за штуку", "flag": "Выбор большинства", "style": "hot", "assistant_units": 150000, "window_hours": 2 },
-    { "name": "Ультра", "price": 1999, "generations": 260, "discount": "−22% за штуку", "flag": "Максимум выгоды", "style": "shine", "assistant_units": 300000, "window_hours": 1 }
+    { "name": "Старт", "emoji": "⭐", "price": 99, "generations": 10, "sub": "Попробовать" },
+    { "name": "Профи", "emoji": "💎", "price": 499, "generations": 55, "discount": "−8% за штуку", "assistant_units": 75000, "window_hours": 3 },
+    { "name": "Мега", "emoji": "🚀", "price": 999, "generations": 120, "discount": "−16% за штуку", "flag": "Выбор большинства", "style": "hot", "assistant_units": 150000, "window_hours": 2 },
+    { "name": "Ультра", "emoji": "👑", "price": 1999, "generations": 260, "discount": "−22% за штуку", "flag": "Максимум выгоды", "style": "shine", "assistant_units": 300000, "window_hours": 1 }
   ]
 }

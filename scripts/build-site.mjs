@@ -12,6 +12,7 @@
 // правь шаблоны в src/ и запускай сборку заново.
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +25,8 @@ const TARIFFS_JSON = join(ROOT, "src/data/tariffs.json");
 
 const today = new Date().toISOString().slice(0, 10);
 const version = today.replace(/-/g, "");
+const assetVersion = (src) =>
+  createHash("sha256").update(readFileSync(join(ROOT, src))).digest("hex").slice(0, 12);
 
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
 
@@ -49,6 +52,10 @@ const svg = (paths, size = 18) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
 const ICON = {
+  crown: '<path d="m3 7 5 4 4-7 4 7 5-4-2.5 12h-13z"/>',
+  bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8z"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+  reset: '<path d="M20 8a8 8 0 0 0-14-3L3 8m0-4v4h4m-3 8a8 8 0 0 0 14 3l3-3m0 4v-4h-4"/>',
   photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>',
   video: '<rect x="2" y="5" width="15" height="14" rx="2"/><path d="M17 10l5-3v10l-5-3"/>',
   eraser: '<path d="M20 20H9L4 15a2 2 0 010-3l8-8a2 2 0 013 0l5 5a2 2 0 010 3l-7 7"/><path d="M9 8l7 7"/>',
@@ -266,20 +273,28 @@ function editCards({ prompts }) {
 const rub = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 const perGen = (p) => (p.price / p.generations).toFixed(1).replace(".", ",");
 
-function tariffCards({ plans, tier_days, window_hours, trial_requests }) {
+const hoursLabel = new Intl.NumberFormat("ru-RU", { style: "unit", unit: "hour", unitDisplay: "long" });
+const limitLabel = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+
+function tariffCards({ plans, tier_days, trial_units }, baseUnits) {
   return plans
     .map((p) => {
-      // hot — «Выбор большинства», shine — обычная карточка с жёлтой рамкой и бликом
       const cls = p.style === "hot" ? " tariff--hot" : p.style === "shine" ? " tariff--shine" : "";
+      const flagIcon = p.style === "hot" ? ICON.crown : ICON.bolt;
       const btn = p.style === "hot" ? "b--y" : "b--g";
-      const ai = p.assistant_requests
-        ? `<span><strong>ИИ-ассистент</strong> на ${tier_days} дней</span><span class="tariff__note">~${p.assistant_requests} запросов каждые ${window_hours} часов</span>`
-        : `<span><strong>ИИ-ассистент</strong> — пробный</span><span class="tariff__note">~${trial_requests} запросов разово</span>`;
+      const multiplier = p.assistant_units / baseUnits;
+      const comparison = multiplier > 1
+        ? `<span class="tariff__note">${svg(ICON.layers)}<span>${limitLabel.format(multiplier)}× лимит «Профи»</span></span>`
+        : "";
+      const reset = p.window_hours === 1 ? "Сброс каждый час" : `Сброс каждые ${hoursLabel.format(p.window_hours)}`;
+      const ai = p.assistant_units
+        ? `<strong>ИИ-ассистент<br>на ${tier_days} дней</strong><span>${limitLabel.format(p.assistant_units)} единиц за окно</span>${comparison}<span class="tariff__reset">${svg(ICON.reset)}<span>${reset}</span></span>`
+        : `<strong>Пробный<br>ИИ-ассистент</strong><span>${limitLabel.format(trial_units)} единиц разово</span>`;
       return `              <article class="card tariff${cls}">
                 <div class="tariff__head">
                   <div class="tariff__row">
-                    <h3 class="tariff__name">${esc(p.name)}</h3>
-                    ${p.flag ? `<span class="tariff__flag">${esc(p.flag)}</span>` : ""}
+                    <h3 class="tariff__name"><span class="tariff__emoji" aria-hidden="true">${esc(p.emoji)}</span> ${esc(p.name)}</h3>
+                    ${p.flag ? `<span class="tariff__flag">${svg(flagIcon)}${esc(p.flag)}</span>` : ""}
                   </div>
                   ${p.discount ? `<span class="tariff__disc">${esc(p.discount)}</span>` : `<span class="tariff__sub">${esc(p.sub || "")}</span>`}
                 </div>
@@ -289,9 +304,9 @@ function tariffCards({ plans, tier_days, window_hours, trial_requests }) {
                 </div>
                 <ul class="tariff__list">
                   <li><span class="tariff__ic">${svg(ICON.photo)}</span><span><strong>${p.generations}</strong> генераций фото</span></li>
-                  <li><span class="tariff__ic">${svg(ICON.sparkle)}</span><span class="tariff__ai">${ai}</span></li>
+                  <li class="tariff__assistant${p.assistant_units ? " tariff__assistant--tier" : ""}"><span class="tariff__ic">${svg(ICON.sparkle)}</span><span class="tariff__ai">${ai}</span></li>
                 </ul>
-                <button type="button" class="b b--lg ${btn}" data-plan-price="${p.price}">Выбрать</button>
+                <button type="button" class="b ${btn}" data-plan-price="${p.price}">Выбрать</button>
               </article>`;
     })
     .join("\n");
@@ -300,20 +315,20 @@ function tariffCards({ plans, tier_days, window_hours, trial_requests }) {
 function loadTariffVars() {
   const t = JSON.parse(readFileSync(TARIFFS_JSON, "utf8"));
   const prices = t.plans.map((p) => p.price);
-  const withAssistant = t.plans.filter((p) => p.assistant_requests);
+  const withAssistant = t.plans.filter((p) => p.assistant_units).sort((a, b) => a.price - b.price);
   const gens = t.plans.slice(1).map((p) => p.generations);
   return {
-    tariff_cards: tariffCards(t),
+    tariff_cards: tariffCards(t, withAssistant[0].assistant_units),
+    tariff_emojis: esc(JSON.stringify(Object.fromEntries(t.plans.map((plan) => [plan.price, plan.emoji])))),
     price_min: String(Math.min(...prices)),
     price_max: String(Math.max(...prices)),
     // «пакеты от 499 ₽» — самый дешёвый пакет, который открывает ассистента
     price_from: String(Math.min(...withAssistant.map((p) => p.price))),
-    price_from_name: withAssistant.sort((a, b) => a.price - b.price)[0].name,
+    price_from_name: withAssistant[0].name,
     plans_count: String(t.plans.length),
     gens_list: `${gens.slice(0, -1).join(", ")} и ${gens[gens.length - 1]}`,
-    trial_requests: String(t.trial_requests),
+    trial_units: limitLabel.format(t.trial_units),
     tier_days: String(t.tier_days),
-    window_hours: String(t.window_hours),
   };
 }
 
@@ -335,13 +350,15 @@ function parsePage(file) {
 }
 
 const layout = read("src/layout.html");
+const tariffVars = loadTariffVars();
 const partials = {
-  modals: read("src/partials/modals.html").replace(/\s+$/, ""),
+  modals: fill(read("src/partials/modals.html"), tariffVars).replace(/\s+$/, ""),
   result_panel: read("src/partials/result-panel.html").replace(/\s+$/, ""),
 };
 
 const editPrompts = loadEditPrompts();
-const tariffVars = loadTariffVars();
+const indexScriptVersion = assetVersion("/assets/js/index.js");
+const siteStyleVersion = assetVersion("/assets/css/site.css");
 const pageFiles = readdirSync(join(ROOT, "src/pages")).filter((f) => f.endsWith(".html"));
 const built = [];
 
@@ -367,6 +384,8 @@ for (const file of pageFiles) {
     canonical,
     og_image: meta.og_image || `${SITE}/assets/images/nano-banana3.webp`,
     version,
+    index_script_version: indexScriptVersion,
+    site_style_version: siteStyleVersion,
     gen: meta.gen || "",
     body_class: meta.body_class || "",
     sb_class: meta.sidebar === "collapsed" ? " collapsed" : "",
@@ -376,7 +395,7 @@ for (const file of pageFiles) {
     content: fill(content, contentVars),
     modals: partials.modals,
     scripts: (meta.scripts || [])
-      .map((s) => `    <script src="${s}?v=${version}"></script>`)
+      .map((src) => `    <script src="${src}?v=${assetVersion(src)}"></script>`)
       .join("\n"),
     sidebar_nav: sidebarNav(meta.nav, meta.sidebar === "collapsed"),
     mobile_nav: mobileNav(meta.nav),

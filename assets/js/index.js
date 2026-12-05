@@ -550,6 +550,9 @@ const billingModalBackdrop = document.querySelector(
   "[data-close-billing-modal]"
 );
 const billingPlansEl = document.getElementById("billing-plans");
+const billingPlanEmojis = JSON.parse(billingPlansEl?.dataset.planEmojis || "{}");
+const billingAssistant = document.getElementById("billing-assistant");
+const billingAssistantLines = billingAssistant?.querySelector(".billing-assistant__lines");
 const billingPayButton = document.getElementById("billing-pay-button");
 const billingLoadingEl = document.getElementById("billing-loading");
 const billingErrorEl = document.getElementById("billing-error");
@@ -585,7 +588,7 @@ function escapeHtml(value) {
 
 function formatPricePerGeneration(value) {
   if (!Number.isFinite(value) || value <= 0) return "0";
-  return value >= 10 ? Math.round(value).toString() : value.toFixed(1);
+  return value >= 10 ? Math.round(value).toString() : value.toFixed(1).replace(".", ",");
 }
 
 /* ---------- Промокоды ---------- */
@@ -773,7 +776,7 @@ function showPromoFormState() {
 }
 
 function setPromoEnabled(isEnabled) {
-  promoToggle?.setAttribute("aria-checked", isEnabled ? "true" : "false");
+  promoToggle?.setAttribute("aria-expanded", isEnabled ? "true" : "false");
   promoBody?.classList.toggle("hidden", !isEnabled);
 
   if (!isEnabled) {
@@ -795,7 +798,7 @@ function resetPromoState() {
   if (promoInput) promoInput.value = "";
   showPromoFormState();
   setPromoMessage("");
-  promoToggle?.setAttribute("aria-checked", "false");
+  promoToggle?.setAttribute("aria-expanded", "false");
   promoBody?.classList.add("hidden");
 }
 
@@ -869,7 +872,7 @@ function bindPromoControls() {
 
   promoToggle?.addEventListener("click", () => {
     if (isPromoChecking) return;
-    setPromoEnabled(promoToggle.getAttribute("aria-checked") !== "true");
+    setPromoEnabled(promoToggle.getAttribute("aria-expanded") !== "true");
   });
 
   promoInput?.addEventListener("input", () => {
@@ -914,16 +917,21 @@ async function fetchApiJson(path, init = {}) {
 }
 
 function closeBillingModal() {
-  if (!billingModal) return;
+  if (!billingModal || billingModal.classList.contains("hidden")) return;
   billingModal.classList.add("hidden");
   billingModal.setAttribute("aria-hidden", "true");
   setBillingError("");
+  billingTrigger?.focus({ preventScroll: true });
+  billingTrigger = null;
 }
+
+let billingTrigger = null;
 
 async function openBillingModal(options = {}) {
   if (!billingModal) return;
   setBillingError("");
   resetPromoState();
+  const trigger = document.activeElement;
 
   const auth = await fetchAuthMeCached({ maxAgeMs: 0 });
   if (!auth) {
@@ -931,8 +939,11 @@ async function openBillingModal(options = {}) {
     return;
   }
 
+  billingTrigger = trigger;
   billingModal.classList.remove("hidden");
   billingModal.setAttribute("aria-hidden", "false");
+  billingModal.querySelector(".billing-content")?.scrollTo(0, 0);
+  billingModalCloseButton?.focus();
   trackGoal("billing_open", { source: options.source || "other" });
   await loadPricingPlans(options);
 
@@ -952,6 +963,8 @@ function updateBillingTotal() {
   const plan = pricingPlans.find(
     (item) => String(item?.id) === String(selectedPlanId)
   );
+
+  renderBillingAssistant(plan);
 
   if (!plan) {
     el.textContent = "—";
@@ -982,6 +995,7 @@ async function loadPricingPlans(options = {}) {
 
   setPricingLoadingState(true);
   billingPlansEl.innerHTML = "";
+  renderBillingAssistant();
 
   try {
     const { response, data } = await fetchApiJson(
@@ -1020,71 +1034,65 @@ async function loadPricingPlans(options = {}) {
   }
 }
 
+function renderBillingAssistant(plan) {
+  if (!billingAssistantLines) return;
+
+  const lines = plan?.assistant_lines?.length
+    ? plan.assistant_lines
+    : [plan?.assistant_text].filter(Boolean);
+  billingAssistant.classList.toggle("hidden", !lines.length);
+  billingAssistantLines.replaceChildren();
+
+  lines.forEach((line, index) => {
+    const row = document.createElement(index === 0 ? "strong" : "span");
+    row.textContent = line;
+    if (plan.assistant_tier && index >= 2 && index === lines.length - 1) {
+      row.className = "billing-assistant__reset";
+    }
+    billingAssistantLines.appendChild(row);
+  });
+}
+
 function renderPricingPlans() {
   if (!billingPlansEl || !pricingPlans.length) return;
-  billingPlansEl.innerHTML = "";
+  billingPlansEl.replaceChildren();
 
   pricingPlans.forEach((plan) => {
     const planId = plan?.id;
-    const planName = escapeHtml(plan?.name || "Тариф");
+    const planName = plan?.name || "Тариф";
     const generations = Number(plan?.generations || 0);
     const priceRub = Number(plan?.price_rub || 0);
+    const emoji = /\p{Extended_Pictographic}/u.test(planName) ? "" : billingPlanEmojis[priceRub];
     const finalPrice = planFinalPrice(plan);
     const hasDiscount = finalPrice < priceRub;
     const perGeneration = generations > 0 ? finalPrice / generations : 0;
-    const assistantLines = plan?.assistant_lines?.length
-      ? plan.assistant_lines
-      : [plan?.assistant_text].filter(Boolean);
-    const assistantRows = assistantLines.map((line, index) => {
-      const cls = plan?.assistant_tier && index >= 2 && index === assistantLines.length - 1
-        ? "billing-plan__reset"
-        : "";
-      return `<span${cls ? ` class="${cls}"` : ""}>${escapeHtml(line)}</span>`;
-    }).join("");
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "billing-plan";
-    if (String(planId) === String(selectedPlanId))
-      button.classList.add("is-active");
-
-    button.innerHTML = `
+    const label = document.createElement("label");
+    label.className = "billing-plan";
+    label.innerHTML = `
+      <input class="billing-plan__radio" type="radio" name="billing-plan">
       <span class="billing-plan__info">
-        <span class="billing-plan__name">${planName}</span>
-        <span class="billing-plan__meta">${generations} генераций · ${formatPricePerGeneration(
-          perGeneration
-        )} ₽ за генерацию</span>
-        ${
-          assistantLines.length
-            ? `<span class="billing-plan__ai${
-                plan?.assistant_tier ? " is-tier" : ""
-              }"><span class="billing-plan__ai-lines">${assistantRows}</span></span>`
-            : ""
-        }
+        <span class="billing-plan__name">
+          ${emoji ? `<span aria-hidden="true">${escapeHtml(emoji)}</span> ` : ""}${escapeHtml(planName)}${plan.assistant_tier === "mega" ? ' <span class="billing-plan__badge">Популярный</span>' : ""}
+        </span>
+        <span class="billing-plan__meta">${generations} генераций · ${formatPricePerGeneration(perGeneration)} ₽/шт.</span>
       </span>
       <span class="billing-plan__prices">
-        ${
-          hasDiscount
-            ? `<span class="billing-plan__price-old">${formatRub(
-                priceRub
-              )}</span>`
-            : ""
-        }
-        <span class="billing-plan__price${
-          hasDiscount ? " is-discounted" : ""
-        }">${formatRub(finalPrice)}</span>
+        ${hasDiscount ? `<del class="billing-plan__price-old">${formatRub(priceRub)}</del>` : ""}
+        <span class="billing-plan__price${hasDiscount ? " is-discounted" : ""}">${formatRub(finalPrice)}</span>
       </span>
     `;
 
-    button.addEventListener("click", () => {
-      if (selectedPlanId !== planId) {
-        trackGoal("billing_plan_select", { plan: planId });
-      }
+    const radio = label.querySelector("input");
+    radio.value = planId;
+    radio.checked = String(planId) === String(selectedPlanId);
+    radio.addEventListener("change", () => {
+      trackGoal("billing_plan_select", { plan: planId });
       selectedPlanId = planId;
-      renderPricingPlans();
+      updateBillingTotal();
     });
 
-    billingPlansEl.appendChild(button);
+    billingPlansEl.appendChild(label);
   });
 
   if (billingPayButton && !isPricingLoading) {
