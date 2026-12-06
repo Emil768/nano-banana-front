@@ -1471,6 +1471,10 @@
     if (!authed) openAuthModal();
     else openPlans();
   }));
+  window.addEventListener("nano:payment-result", ({ detail }) => {
+    showToast(detail.message);
+    if (detail.type === "success") void loadState().catch(() => {});
+  });
   root.querySelector("[data-asst-open]")?.addEventListener("click", openDrawer);
   root.querySelectorAll("[data-asst-close]").forEach((b) => b.addEventListener("click", closeDrawer));
   document.addEventListener("keydown", (event) => {

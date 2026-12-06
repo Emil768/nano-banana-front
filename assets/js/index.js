@@ -57,9 +57,19 @@ function bindPricingButtons() {
   });
 }
 
-/** Счётчик Яндекс.Метрики — тот же, что в src/layout.html. */
 const YM_COUNTER_ID = 106429810;
+const METRIKA_YCLID_KEY = "nano_metrika_yclid";
+let metrikaClientId = null;
+const METRIKA_PUBLIC_PARAMS = new Set([
+  "yclid", "ymclid", "gclid", "dclid", "gbraid", "wbraid", "fbclid", "msclkid",
+  "ttclid", "twclid", "openstat", "_openstat", "ref", "from", "source",
+  "medium", "campaign", "lang", "page", "sort", "tab", "view",
+]);
 const NANO_TOKEN_KEY = "nano_session_token";
+const AUTH_ATTEMPT_KEY = "nano_auth_attempt";
+const AUTH_ATTEMPT_MAX_AGE_MS = 15 * 60 * 1000;
+const TELEGRAM_LOGIN_ORIGIN = "https://oauth.telegram.org";
+let activeTelegramAuthFrame = null;
 let lastAuthMe = null;
 let lastAuthMeAt = 0;
 let authMeInFlight = null;
@@ -105,16 +115,120 @@ function apiBase() {
 function captureSessionTokenFromUrl() {
   const url = new URL(window.location.href);
   const token = String(url.searchParams.get("session") || "").trim();
-  if (!token) return;
-
-  try {
-    localStorage.setItem(NANO_TOKEN_KEY, token);
-  } catch {
-    /* ignore */
+  const errorCategory = url.searchParams.get("auth_error") === "1"
+    ? authErrorCategory(url.searchParams.get("reason"))
+    : null;
+  if (token) {
+    try {
+      localStorage.setItem(NANO_TOKEN_KEY, token);
+    } catch {
+      /* ignore */
+    }
   }
 
-  url.searchParams.delete("session");
-  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+  const credentials = /^(session|session_?id|(?:access_|refresh_|id_|auth_)?token|code|state|authorization|password|api_?key|secret|signature)$/i;
+  for (const name of [...url.searchParams.keys()]) {
+    if (credentials.test(name)) url.searchParams.delete(name);
+  }
+  if (errorCategory) {
+    url.searchParams.delete("auth_error");
+    url.searchParams.delete("reason");
+  }
+  if (url.href !== window.location.href) {
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }
+  return { hasSession: Boolean(token), errorCategory };
+}
+
+// assistant.js запрашивает /auth/me до DOMContentLoaded.
+const authReturn = captureSessionTokenFromUrl();
+
+function capturePaymentReturn() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("payment_ref")) return null;
+  const reference = url.searchParams.get("payment_ref");
+  url.searchParams.delete("payment_ref");
+  history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(reference) ? reference : null;
+}
+
+function captureMetrikaClickId() {
+  const yclid = new URL(window.location.href).searchParams.get("yclid");
+  const valid = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+  try {
+    if (valid(yclid)) sessionStorage.setItem(METRIKA_YCLID_KEY, yclid);
+    const saved = sessionStorage.getItem(METRIKA_YCLID_KEY);
+    return valid(saved) ? saved : null;
+  } catch {
+    return valid(yclid) ? yclid : null;
+  }
+}
+
+const paymentReturnReference = capturePaymentReturn();
+const metrikaClickId = captureMetrikaClickId();
+
+function metrikaUrl(value, allowReferrerOverride = true) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+
+  const params = new URLSearchParams();
+  for (const [name, content] of url.searchParams) {
+    const key = name.toLowerCase();
+    if (key === "utm_referrer") {
+      const referer = allowReferrerOverride ? metrikaUrl(content, false) : "";
+      if (referer) params.append(name, referer);
+    } else if (key.startsWith("utm_") || METRIKA_PUBLIC_PARAMS.has(key)) {
+      params.append(name, content);
+    }
+  }
+  url.search = params.toString();
+  url.hash = "";
+  url.username = "";
+  url.password = "";
+  return url.href;
+}
+
+function initMetrika() {
+  const url = metrikaUrl(window.location.href);
+  const referrer = metrikaUrl(document.referrer);
+  if (!url || (document.referrer && !referrer)) return;
+
+  // Эти модули могут читать адрес сами. URL диалога меняется в assistant.js.
+  const trackInteractions = PAGE_GEN !== "assistant" &&
+    url === window.location.href && referrer === document.referrer;
+
+  if (!window.ym) {
+    window.ym = function () {
+      (window.ym.a ||= []).push(arguments);
+    };
+  }
+  window.ym.l = Date.now();
+  window.ym(YM_COUNTER_ID, "init", {
+    ssr: true,
+    defer: true,
+    url,
+    referrer,
+    webvisor: trackInteractions,
+    clickmap: trackInteractions,
+    trackLinks: trackInteractions,
+    trackHash: false,
+    accurateTrackBounce: trackInteractions,
+  });
+  window.ym(YM_COUNTER_ID, "hit", url, { referer: referrer });
+  window.ym(YM_COUNTER_ID, "getClientID", (id) => {
+    if (typeof id === "string" && /^\d{1,32}$/.test(id)) metrikaClientId = id;
+  });
+
+  const script = document.createElement("script");
+  script.src = `https://mc.yandex.ru/metrika/tag.js?id=${YM_COUNTER_ID}`;
+  script.async = true;
+  script.referrerPolicy = "no-referrer";
+  document.head.appendChild(script);
 }
 
 function getSessionToken() {
@@ -1124,6 +1238,7 @@ async function handlePayClick() {
         planId: selectedPlanId,
         // Сумму не шлём: её считает бэк по этому коду.
         promoCode: appliedPromo?.code || null,
+        attribution: { clientId: metrikaClientId, yclid: metrikaClickId },
       }),
     });
 
@@ -1149,6 +1264,48 @@ async function handlePayClick() {
   }
 }
 
+function showPaymentReturnStatus(message, type) {
+  if (PAGE_GEN === "assistant") {
+    window.dispatchEvent(new CustomEvent("nano:payment-result", { detail: { message, type } }));
+  } else if (document.getElementById("home-gen-status")) {
+    window.showToast(message, type);
+  } else {
+    const toast = document.createElement("div");
+    toast.className = "toast is-on";
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    document.body.append(toast);
+    setTimeout(() => toast.remove(), 4000);
+  }
+}
+
+async function checkPaymentReturn(reference) {
+  if (!reference) return;
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 2000));
+    try {
+      const { response, data } = await fetchApiJson(`/api/payments/status/${reference}`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (response.ok && data?.status === "credited") {
+        await refreshSiteHeaderAuth();
+        showPaymentReturnStatus("Оплата подтверждена. Генерации зачислены.", "success");
+        return;
+      }
+      if (response.ok && data?.status === "canceled") {
+        showPaymentReturnStatus("Платёж отменён.", "warning");
+        return;
+      }
+      if (response.status === 401 || response.status === 404) break;
+    } catch {
+      // При временном сетевом сбое проверяем статус ещё раз.
+    }
+  }
+
+  showPaymentReturnStatus("Пока не удалось подтвердить оплату. Проверьте баланс позже.", "info");
+}
+
 function bindBillingModal() {
   billingModalCloseButton?.addEventListener("click", closeBillingModal);
   billingModalBackdrop?.addEventListener("click", closeBillingModal);
@@ -1156,6 +1313,106 @@ function bindBillingModal() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeBillingModal();
   });
+}
+
+function authErrorCategory(reason) {
+  switch (reason) {
+    case "access_denied":
+    case "cancelled":
+    case "canceled":
+    case "user_cancelled":
+      return "denied";
+    case "oauth_state":
+    case "hash mismatch":
+    case "no hash":
+    case "no id":
+    case "no_id":
+    case "no auth_date":
+    case "auth_date expired":
+      return "invalid_response";
+    case "server_error":
+    case "no_google_config":
+    case "no_redirect_uri":
+    case "bot token not configured":
+    case "no_supabase":
+    case "auto_create_off":
+    case "create_user_failed":
+    case "user_not_created":
+      return "server_error";
+    default:
+      return "provider_error";
+  }
+}
+
+function trackAuthStart(provider) {
+  try {
+    sessionStorage.setItem(AUTH_ATTEMPT_KEY, JSON.stringify({ provider, startedAt: Date.now() }));
+  } catch {
+    /* Вход работает и без sessionStorage. */
+  }
+  trackGoal("auth_start", { provider });
+}
+
+function takeAuthAttempt(expectedProvider) {
+  try {
+    const attempt = JSON.parse(sessionStorage.getItem(AUTH_ATTEMPT_KEY));
+    if (expectedProvider && attempt?.provider !== expectedProvider) return null;
+    sessionStorage.removeItem(AUTH_ATTEMPT_KEY);
+    if (attempt?.provider !== "google" && attempt?.provider !== "telegram") return null;
+    const age = Date.now() - attempt.startedAt;
+    return age >= 0 && age <= AUTH_ATTEMPT_MAX_AGE_MS ? attempt.provider : null;
+  } catch {
+    return null;
+  }
+}
+
+async function trackAuthReturn() {
+  if (!authReturn.hasSession && !authReturn.errorCategory) return;
+  const provider = takeAuthAttempt();
+  if (!provider) return;
+
+  if (authReturn.errorCategory) {
+    trackGoal("auth_error", { provider, category: authReturn.errorCategory });
+    return;
+  }
+
+  const auth = await fetchAuthMeCached();
+  if (auth?.authenticated === true) {
+    trackGoal("auth_success", { provider });
+  } else {
+    trackGoal("auth_error", { provider, category: "session_unconfirmed" });
+  }
+}
+
+function getTelegramAuthFrame() {
+  return document.querySelector(`#telegram-auth-widget iframe[src^="${TELEGRAM_LOGIN_ORIGIN}/"]`);
+}
+
+function trackTelegramAuthStart(frame) {
+  if (activeTelegramAuthFrame === frame) return;
+  activeTelegramAuthFrame = frame;
+  trackAuthStart("telegram");
+}
+
+function trackTelegramAuthMessage(event) {
+  if (event.origin !== TELEGRAM_LOGIN_ORIGIN) return;
+  const frame = getTelegramAuthFrame();
+  if (!frame || event.source !== frame.contentWindow) return;
+
+  let message;
+  try {
+    message = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (message?.event === "auth_user" && !message.init) {
+    // У виджета нет события клика для родителя. Результат закрывает случаи без blur.
+    trackTelegramAuthStart(frame);
+  } else if (message?.event === "unauthorized" && activeTelegramAuthFrame === frame) {
+    activeTelegramAuthFrame = null;
+    takeAuthAttempt("telegram");
+    trackGoal("auth_error", { provider: "telegram", category: "denied" });
+  }
 }
 
 function setGoogleAuthLinks() {
@@ -1281,6 +1538,19 @@ function bindResultModal() {
 }
 
 function bindAuthModal() {
+  document.getElementById("google-auth-modal-link")?.addEventListener("click", () => {
+    trackAuthStart("google");
+  });
+  // Клик в iframe не всплывает. После blur браузер выставляет activeElement.
+  window.addEventListener("blur", () => {
+    window.setTimeout(() => {
+      const frame = getTelegramAuthFrame();
+      if (frame && frame === document.activeElement && !frame.closest(".modal")?.classList.contains("hidden")) {
+        trackTelegramAuthStart(frame);
+      }
+    }, 0);
+  });
+  window.addEventListener("message", trackTelegramAuthMessage, true);
   const closeBtn = document.getElementById("auth-modal-close");
   const backdrop = document.querySelector("[data-close-auth-modal]");
   closeBtn?.addEventListener("click", closeAuthModal);
@@ -2333,12 +2603,10 @@ function bindFaqAccordion() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Сначала забираем ?session= после входа — иначе ранние /auth/me уйдут без токена
-  captureSessionTokenFromUrl();
+  setGoogleAuthLinks();
   bindSmoothScroll();
   bindSectionsRevealAnimation();
   bindPricingButtons();
-  setGoogleAuthLinks();
   bindAuthModal();
   bindHowtoModal();
   bindResultModal();
@@ -2349,6 +2617,8 @@ document.addEventListener("DOMContentLoaded", () => {
   bindFaqAccordion();
   bindSidebar();
   bindThemeToggle();
-  void refreshSiteHeaderAuth();
+  void refreshSiteHeaderAuth().then(() => checkPaymentReturn(paymentReturnReference));
   bindHomeGenerator();
+  initMetrika();
+  void trackAuthReturn();
 });
