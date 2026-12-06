@@ -50,6 +50,48 @@
   let conversationId = null;
   let conversations = [];
   let sending = false;
+  let activeTurn = null;
+  let retryTurn = null;
+  let historyVersion = 0;
+  let loadingHistory = false;
+  const imageActionGoals = new WeakMap();
+  let listVersion = 0;
+  let nextChats = null;
+  let searchTimer;
+  const search = el("input", "asst-history-search");
+  search.type = "search";
+  search.placeholder = "Поиск по чатам";
+  search.setAttribute("aria-label", search.placeholder);
+  const moreChats = button("b b--g b--s asst-more", "Показать ещё", () => void loadConversations(true));
+  search.hidden = moreChats.hidden = true;
+  chatsEl.before(search);
+  chatsEl.after(moreChats);
+  search.addEventListener("input", () => {
+    listVersion++;
+    moreChats.hidden = true;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void loadConversations(), 250);
+  });
+  const stopButton = button("asst-form__send", "■", () => {
+    if (!activeTurn) return;
+    const { id, controller } = activeTurn;
+    void api(`/api/assistant/requests/${id}/cancel`, { method: "POST", keepalive: true }).catch(() => {});
+    controller.abort();
+  });
+  stopButton.hidden = true;
+  stopButton.setAttribute("aria-label", "Остановить ответ");
+  stopButton.title = "Остановить ответ";
+  sendBtn.after(stopButton);
+
+  function analytics(goal, payload) {
+    window.trackGoal?.(goal, payload);
+  }
+
+  function endGoal(turn, goal, payload) {
+    if (turn.goals.has(goal)) return;
+    turn.goals.add(goal);
+    analytics(goal, { kind: turn.kind, ...payload });
+  }
   let blocked = false;
   /** @type {{ id: number, url: string, preview: string, uploading: boolean }[]} */
   let attachments = [];
@@ -410,7 +452,26 @@
       if (list) html.push(`</${list}>`);
       list = null;
     };
-    for (const line of lines) {
+    const cells = (line) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const header = cells(line);
+      const divider = cells(lines[i + 1] || "");
+      if (line.includes("|") && header.length > 1 && divider.length === header.length &&
+        divider.every((cell) => /^:?-{3,}:?$/.test(cell))) {
+        flushPara();
+        closeList();
+        const renderRow = (values, tag) => `<tr>${header.map((_, col) =>
+          `<${tag}${tag === "th" ? ' scope="col"' : ""}>${mdInline(values[col] || "")}</${tag}>`).join("")}</tr>`;
+        const body = [];
+        i += 2;
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          body.push(renderRow(cells(lines[i++]), "td"));
+        }
+        i--;
+        html.push(`<div class="asst-table"><table><thead>${renderRow(header, "th")}</thead><tbody>${body.join("")}</tbody></table></div>`);
+        continue;
+      }
       let m;
       if (!line.trim()) {
         flushPara();
@@ -611,7 +672,21 @@
     return card;
   }
 
-  async function regenerate(id, card, btn, aspect_ratio) {
+  function trackImageAction(card, requestId, result, ms) {
+    const goal = result?.ok ? "assistant_image_success" : "assistant_image_error";
+    let goals = imageActionGoals.get(card);
+    if (!goals) imageActionGoals.set(card, goals = new Set());
+    const key = requestId + goal;
+    if (goals.has(key)) return;
+    goals.add(key);
+    const category = result?.status === 402 ? "insufficient_balance" : result ? "generation_or_save" : "network";
+    analytics(goal, {
+      kind: "image_retry", elapsed_ms: Math.round(ms),
+      ...(result?.ok ? { model: result.data.image?.model || result.data.image_model } : { category }),
+    });
+  }
+
+  async function regenerate(id, card, btn, aspect_ratio, requestId = crypto.randomUUID()) {
     if (sending || !id) return;
     sending = true;
     btn.disabled = true;
@@ -621,22 +696,28 @@
       gen.el.replaceWith(card);
       btn.disabled = false;
     };
+    const retry = () => { backToCard(); void regenerate(id, card, btn, aspect_ratio, requestId); };
+    const started = performance.now();
     try {
-      const { ok, status, data } = await api(`/api/assistant/messages/${encodeURIComponent(id)}/regenerate`, {
+      const result = await api(`/api/assistant/messages/${encodeURIComponent(id)}/regenerate`, {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify({ request_id: requestId }),
       });
+      const { ok, status, data } = result;
+      trackImageAction(card, requestId, result, performance.now() - started);
       if (data?.balance != null) setBalance(data.balance);
       if (ok) {
-        gen.done(data.image);
+        if (data.replayed) { sending = false; await openConversation(data.conversation_id); }
+        else gen.done(data.image);
       } else if (status === 402) {
         backToCard();
         card.after(noteCard("Не хватает генераций", "Картинка стоит 1 генерацию. Ничего не списано.", ["Пополнить", openPlans]));
       } else {
-        gen.fail(undefined, backToCard);
+        gen.fail(undefined, retry);
       }
     } catch {
-      gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () => conversationId && void openConversation(conversationId), "Обновить чат");
+      trackImageAction(card, requestId, null, performance.now() - started);
+      gen.fail("Связь оборвалась. Повтори запрос с проверкой сохранения.", retry);
     } finally {
       sending = false;
       updateSendButton();
@@ -644,31 +725,33 @@
   }
 
   /** «Ещё вариант»: новая карточка под текущей, генерация по тому же запросу. */
-  async function variant(id, card, aspect_ratio) {
+  async function variant(id, card, aspect_ratio, requestId = crypto.randomUUID()) {
     if (sending || !id) return;
     sending = true;
     updateSendButton();
     const gen = genCard({ aspect_ratio });
     card.after(gen.el);
     scrollToBottom(true);
+    const retry = () => { gen.el.remove(); void variant(id, card, aspect_ratio, requestId); };
+    const started = performance.now();
     try {
-      const { ok, status, data } = await api(`/api/assistant/messages/${encodeURIComponent(id)}/regenerate`, {
+      const result = await api(`/api/assistant/messages/${encodeURIComponent(id)}/regenerate`, {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify({ request_id: requestId }),
       });
+      const { ok, status, data } = result;
+      trackImageAction(card, requestId, result, performance.now() - started);
       if (data?.balance != null) setBalance(data.balance);
-      if (ok) gen.done(data.image);
+      if (ok && data.replayed) { sending = false; await openConversation(data.conversation_id); }
+      else if (ok) gen.done(data.image);
       else if (status === 402) {
         gen.el.replaceWith(
           noteCard("Не хватает генераций", "Картинка стоит 1 генерацию. Ничего не списано.", ["Пополнить", openPlans])
         );
-      } else gen.fail(undefined, () => {
-        gen.el.remove();
-        void variant(id, card, aspect_ratio);
-      });
+      } else gen.fail(undefined, retry);
     } catch {
-      gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () =>
-        conversationId && void openConversation(conversationId), "Обновить чат");
+      trackImageAction(card, requestId, null, performance.now() - started);
+      gen.fail("Связь оборвалась. Повтори запрос с проверкой сохранения.", retry);
     } finally {
       sending = false;
       updateSendButton();
@@ -784,36 +867,6 @@
     };
   }
 
-  /** «Попробовать снова»: тот же промт напрямую, без модели. Списание — только при успехе. */
-  async function retryGeneration(gen, { prompt, aspect_ratio }, convId) {
-    if (sending || !prompt || !convId) return;
-    sending = true;
-    updateSendButton();
-    gen.restart();
-    try {
-      const { ok, status, data } = await api("/api/assistant/generate", {
-        method: "POST",
-        body: JSON.stringify({ conversation_id: convId, prompt, aspect_ratio }),
-      });
-      if (data?.balance != null) setBalance(data.balance);
-      if (ok) {
-        gen.done(data.image);
-      } else if (status === 402) {
-        gen.el.replaceWith(
-          noteCard("Не хватает генераций", "Картинка стоит 1 генерацию. Ничего не списано.", ["Пополнить", openPlans])
-        );
-      } else {
-        gen.fail(undefined, () => void retryGeneration(gen, { prompt, aspect_ratio }, convId));
-      }
-    } catch {
-      // Обрыв связи: на сервере генерация могла пройти — не повторяем вслепую, иначе спишем дважды
-      gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () => void openConversation(convId), "Обновить чат");
-    } finally {
-      sending = false;
-      updateSendButton();
-    }
-  }
-
   async function downloadImage(url) {
     try {
       const response = await fetch(url);
@@ -839,15 +892,17 @@
 
   function renderChats() {
     chatsEl.textContent = "";
+    search.hidden = !authed;
+    moreChats.hidden = !authed || !nextChats;
     if (!authed) return;
     if (!conversations.length) {
-      chatsEl.appendChild(el("div", "asst-chats__empty", "Здесь появятся твои диалоги"));
+      chatsEl.appendChild(el("div", "asst-chats__empty", search.value.trim() ? "Чаты не найдены" : "Здесь появятся твои диалоги"));
       return;
     }
     conversations.forEach((c) => {
       const b = button(`asst-chat${String(c.id) === String(conversationId) ? " is-on" : ""}`, null, () => {
         closeDrawer();
-        if (String(c.id) !== String(conversationId)) void openConversation(c.id);
+        if (loadingHistory || String(c.id) !== String(conversationId)) void openConversation(c.id);
       });
       b.append(el("span", "asst-chat__title", c.title || "Без названия"), el("span", "asst-chat__when", formatWhen(c.updated_at)));
       if (String(c.id) === String(conversationId)) b.setAttribute("aria-current", "true");
@@ -859,7 +914,38 @@
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/><path d="M9 7V4h6v3"/></svg>';
 
       const row = el("div", "asst-chat-row");
-      row.append(b, del);
+      const rename = button("asst-chat__rename", "✎", () => {
+        if (sending || row.querySelector("form")) return;
+        const editor = el("form", "asst-chat-edit");
+        const field = el("input", "asst-history-search");
+        field.value = c.title;
+        field.maxLength = 100;
+        field.required = true;
+        field.setAttribute("aria-label", "Название чата");
+        editor.append(field, button("b b--y b--s", "Сохранить"), button("b b--g b--s", "Отмена", renderChats));
+        editor.children[1].type = "submit";
+        editor.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (!field.value.trim() || field.disabled) return;
+          field.disabled = true;
+          try {
+            const { ok, data } = await api(`/api/assistant/conversations/${encodeURIComponent(c.id)}`, {
+              method: "PATCH", body: JSON.stringify({ title: field.value }),
+            });
+            if (!ok) throw new Error();
+            c.title = data.conversation.title;
+            if (String(c.id) === String(conversationId)) setTitle(c.title);
+            renderChats();
+          } catch {
+            field.disabled = false;
+            showToast("Не удалось переименовать чат");
+          }
+        });
+        row.replaceChildren(editor);
+        field.focus();
+      });
+      rename.setAttribute("aria-label", "Переименовать чат");
+      row.append(b, rename, del);
       chatsEl.appendChild(row);
     });
   }
@@ -878,10 +964,28 @@
     showToast("Переписка удалена");
   }
 
-  async function loadConversations() {
-    const { ok, data } = await api("/api/assistant/conversations");
-    if (ok) conversations = data.conversations || [];
-    renderChats();
+  async function loadConversations(append = false) {
+    const version = ++listVersion;
+    const params = new URLSearchParams({ q: search.value.trim() });
+    if (append && nextChats) params.set("before", nextChats);
+    moreChats.disabled = true;
+    search.setAttribute("aria-busy", "true");
+    try {
+      const { ok, data } = await api(`/api/assistant/conversations?${params}`);
+      if (version !== listVersion) return;
+      if (!ok) throw new Error();
+      const page = data.conversations || [];
+      conversations = append ? [...conversations, ...page.filter((c) => !conversations.some((old) => old.id === c.id))] : page;
+      nextChats = data.next_cursor || null;
+      renderChats();
+    } catch {
+      if (version === listVersion) showToast("Не удалось загрузить список чатов");
+    } finally {
+      if (version === listVersion) {
+        moreChats.disabled = false;
+        search.removeAttribute("aria-busy");
+      }
+    }
   }
 
   const loader = $("asst-loading");
@@ -892,19 +996,26 @@
 
   async function openConversation(id) {
     if (sending) return false;
-    // Сразу убираем прошлую переписку и показываем лоадер, а не старое/приветствие
-    clearFeed(false);
-    setLoading(true);
+    const version = ++historyVersion;
+    loadingHistory = true;
+    feed.setAttribute("aria-busy", "true");
+    updateSendButton();
     let res;
     try {
       res = await api(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`);
+    } catch {
+      res = { ok: false };
     } finally {
-      setLoading(false);
+      if (version === historyVersion) {
+        loadingHistory = false;
+        feed.removeAttribute("aria-busy");
+        updateSendButton();
+      }
     }
+    if (version !== historyVersion) return false;
     const { ok, data } = res;
     if (!ok) {
-      showToast(data?.error || "Не удалось открыть диалог");
-      if (!conversationId) newChat();
+      showToast(data?.error || "Не удалось открыть диалог. Попробуй ещё раз.");
       return false;
     }
     conversationId = data.conversation.id;
@@ -940,6 +1051,10 @@
 
   function newChat() {
     if (sending) return;
+    historyVersion++;
+    loadingHistory = false;
+    feed.removeAttribute("aria-busy");
+    updateSendButton();
     conversationId = null;
     syncUrl();
     setTitle("Новый чат");
@@ -973,7 +1088,9 @@
   /* ---------- Отправка ---------- */
 
   function updateSendButton() {
-    sendBtn.disabled = blocked || sending || isUploading() || !input.value.trim();
+    sendBtn.hidden = Boolean(activeTurn);
+    stopButton.hidden = !activeTurn;
+    sendBtn.disabled = blocked || sending || loadingHistory || isUploading() || !input.value.trim();
   }
 
   function autoGrow() {
@@ -1163,9 +1280,9 @@
     }
   }
 
-  async function send(text) {
+  async function send(text, previous = retryTurn) {
     const message = String(text || "").trim();
-    if (!message || sending || isUploading()) return;
+    if (!message || sending || loadingHistory || isUploading()) return;
     if (!authed) {
       openAuthModal();
       return;
@@ -1186,6 +1303,19 @@
     const filePaths = readyFiles.map((a) => a.path);
     // Локальные превью остаются в ленте — не освобождаем их при очистке
     const localPhotos = readyPhotos.map((a) => ({ url: a.preview }));
+    const signature = JSON.stringify([conversationId, message, imagePaths, filePaths]);
+    const isRetry = previous?.signature === signature;
+    const turn = isRetry ? previous : {
+      id: crypto.randomUUID(), signature, goals: new Set(),
+      kind: filePaths.length ? "document" : imagePaths.length ? "image_input" : "text",
+    };
+    const started = performance.now();
+    const controller = new AbortController();
+    const elapsed = () => Math.round(performance.now() - started);
+    activeTurn = { id: turn.id, controller };
+    retryTurn = null;
+    if (isRetry) analytics("assistant_response_retry", { kind: turn.kind });
+    else endGoal(turn, "assistant_message_send");
     sending = true;
     input.value = "";
     autoGrow();
@@ -1194,10 +1324,34 @@
     feedIn.querySelectorAll(".asst-note--err").forEach((n) => n.remove());
 
     addUserMessage(message, localPhotos, 0, readyFiles);
+    const userRow = feedIn.lastElementChild;
     const typing = addTyping();
     scrollToBottom(true);
 
     let bot = null;
+    let terminal = null;
+    let failure = null;
+    let imageSaved = null;
+    let imageError = null;
+    let created = false;
+    let conversationMeta = null;
+    const restore = () => {
+      userRow?.remove();
+      bot?.row.remove();
+      if (!input.value.trim()) input.value = message;
+      if (!attachments.length) attachments = ready;
+      renderAttachments();
+      autoGrow();
+      retryTurn = turn;
+    };
+    const retry = () => void send(input.value, turn);
+    const recordSuccess = (receipt) => {
+        const params = { model: receipt.model, elapsed_ms: receipt.elapsed_ms ?? elapsed() };
+        if (receipt.text_saved) endGoal(turn, "assistant_response_success", params);
+        if (imageSaved || receipt.image_model) endGoal(turn, "assistant_image_success", { ...params, model: imageSaved?.model || receipt.image_model });
+        if (created || receipt.created) endGoal(turn, "assistant_chat_create", params);
+        if (receipt.state?.blocked) endGoal(turn, "assistant_limit_reached", { category: receipt.state.block_reason });
+    };
     const ensureBot = () => {
       if (!bot) {
         typing.remove();
@@ -1213,7 +1367,8 @@
         method: "POST",
         credentials: "include",
         headers,
-        body: JSON.stringify({ conversation_id: conversationId, message, image_paths: imagePaths, file_paths: filePaths }),
+        signal: controller.signal,
+        body: JSON.stringify({ request_id: turn.id, conversation_id: conversationId, message, image_paths: imagePaths, file_paths: filePaths }),
       });
 
       const isStream = (response.headers.get("content-type") || "").includes("text/event-stream");
@@ -1225,21 +1380,17 @@
         } catch {
           data = {};
         }
+        failure = data;
+        restore();
         handleRequestError(response.status, data);
+        if (response.status !== 401 && data.code !== "LIMIT_REACHED") {
+          feedIn.appendChild(noteCard("Сообщение не отправлено", "Черновик сохранён.", ["Повторить", retry], true));
+        }
         return;
       }
 
       await readStream(response, {
-        meta(data) {
-          const isNew = !conversationId;
-          conversationId = data.conversation_id;
-          syncUrl();
-          setTitle(data.title);
-          if (isNew) {
-            conversations.unshift({ id: data.conversation_id, title: data.title, updated_at: new Date().toISOString() });
-            renderChats();
-          }
-        },
+        meta(data) { conversationMeta = data; },
         delta(data) {
           const b = ensureBot();
           setBotText(b.textEl, (b.textEl.dataset.raw || "") + (data.text || ""));
@@ -1257,6 +1408,7 @@
           if (b.gen) b.gen.done(data);
           else b.body.appendChild(imageCard(data, { reveal: true }));
           b.gen = null;
+          imageSaved = data;
           setBalance(data.balance);
           scrollToBottom(true);
         },
@@ -1265,41 +1417,27 @@
           scrollToBottom(true);
         },
         tool_error(data) {
-          const b = ensureBot();
+          imageError = data;
           if (data.balance != null) setBalance(data.balance);
-          if (data.code === "insufficient_balance") {
-            b.gen?.el.remove();
-            b.body.appendChild(
-              noteCard("Не хватает генераций", "Картинка стоит 1 генерацию. Ничего не списано.", ["Пополнить", openPlans])
-            );
-          } else if (b.gen) {
-            const gen = b.gen;
-            const args = b.genArgs;
-            const convId = conversationId;
-            gen.fail(undefined, () => void retryGeneration(gen, args, convId));
-          }
-          b.gen = null;
-          scrollToBottom(true);
         },
-        error(data) {
-          typing.remove();
-          feedIn.appendChild(noteCard("Что-то пошло не так", data.message || "Попробуй ещё раз", null, true));
-          scrollToBottom(true);
-        },
+        error(data) { failure = data; },
         done(data) {
-          typing.remove();
-          // Стрим кончился, а картинки так и нет — показываем ошибку на карточке
-          if (bot?.gen?.isLoading()) {
-            const gen = bot.gen;
-            const args = bot.genArgs;
-            const convId = data.conversation_id;
-            gen.fail(undefined, () => void retryGeneration(gen, args, convId));
-            bot.gen = null;
+          terminal = data;
+          if (data.failed || data.replayed) return;
+          if (conversationMeta) {
+            created = !conversationId;
+            conversationId = conversationMeta.conversation_id;
+            syncUrl();
+            setTitle(conversationMeta.title);
+            if (created) conversations.unshift({ ...conversationMeta, id: conversationId, updated_at: new Date().toISOString() });
           }
-          if (bot && !(bot.textEl.dataset.raw || "").trim() && !bot.body.querySelector(".asst-img, .asst-note, .asst-file--generated")) bot.row.remove();
+          typing.remove();
+          if (bot && !(bot.textEl.dataset.raw || "").trim() && !bot.body.querySelector(".asst-img, .asst-file--generated")) bot.row.remove();
           setBalance(data.balance);
-          lastState = data.state;
-          renderUsage(data.state);
+          if (data.state) {
+            lastState = data.state;
+            renderUsage(data.state);
+          }
           const c = conversations.find((x) => String(x.id) === String(data.conversation_id));
           if (c) {
             c.updated_at = new Date().toISOString();
@@ -1308,18 +1446,43 @@
           }
         },
       });
-      typing.remove();
-    } catch (error) {
-      typing.remove();
-      if (bot?.gen?.isLoading()) {
-        const gen = bot.gen;
-        const convId = conversationId;
-        if (convId) gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат", () => void openConversation(convId), "Обновить чат");
-        else gen.fail("Связь оборвалась — картинка могла успеть сгенерироваться. Обнови чат");
+      if (!terminal) throw new Error("Missing assistant terminal event");
+      if (terminal.failed) {
+        restore();
+        if (failure?.state) {
+          lastState = failure.state;
+          renderUsage(failure.state);
+        }
+        const action = imageError?.code === "insufficient_balance" ? ["Пополнить", openPlans] : ["Повторить", retry];
+        feedIn.appendChild(noteCard("Ответ не завершён", failure?.message || "Попробуй ещё раз.", action, true));
+      } else if (terminal.replayed) {
+        recordSuccess(terminal);
+        sending = false;
+        setBalance(terminal.balance);
+        userRow?.remove();
+        // Повтор мог подтвердить уже завершившийся запрос. Показываем сохранённую историю.
+        if (await openConversation(terminal.conversation_id) === false) restore();
+        await loadState().catch(() => {});
+      } else {
+        recordSuccess(terminal);
       }
-      console.error("assistant send error", error);
-      feedIn.appendChild(noteCard("Нет связи с сервером", "Проверь интернет и попробуй ещё раз.", null, true));
+    } catch {
+      failure ||= { code: controller.signal.aborted ? "CANCELLED" : "NETWORK" };
+      restore();
+      feedIn.appendChild(noteCard(controller.signal.aborted ? "Ответ остановлен" : "Связь прервалась",
+        "Повтори запрос. Если ответ уже сохранился, откроем его в истории.", ["Повторить", retry], true));
     } finally {
+      typing.remove();
+      if (failure) {
+        const code = String(failure.code || "SERVER");
+        const category = /^(UPSTREAM|EMPTY_RESPONSE|SAVE|ACCOUNT_CHANGED|EXPIRED|LIMIT_REACHED|NETWORK|BUSY|RATE_LIMIT|IMAGE_FAILED|INSUFFICIENT_BALANCE|CANCELLED|SERVER)$/.test(code) ? code.toLowerCase() : "other";
+        const params = { category, elapsed_ms: elapsed() };
+        if (code === "CANCELLED") endGoal(turn, "assistant_response_cancel", params);
+        else if (code === "LIMIT_REACHED") endGoal(turn, "assistant_limit_reached", params);
+        else endGoal(turn, "assistant_response_error", params);
+        if (imageError || failure.image) endGoal(turn, "assistant_image_error", params);
+      }
+      activeTurn = null;
       sending = false;
       updateSendButton();
       if (!blocked) input.focus({ preventScroll: true });
@@ -1366,6 +1529,7 @@
       if (!data.length || !handlers[event]) return;
       try {
         handlers[event](JSON.parse(data.join("\n")));
+        return event === "done";
       } catch (error) {
         console.error("assistant stream event error", event, error);
       }
@@ -1377,7 +1541,7 @@
       buffer = buffer.replace(final ? /\r\n?/g : /\r\n|\r(?!$)/g, "\n");
       let index;
       while ((index = buffer.indexOf("\n\n")) !== -1) {
-        dispatch(buffer.slice(0, index));
+        if (dispatch(buffer.slice(0, index))) return true;
         buffer = buffer.slice(index + 2);
       }
     }
@@ -1385,9 +1549,12 @@
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      consume(decoder.decode(value, { stream: true }));
+      if (consume(decoder.decode(value, { stream: true }))) {
+        void reader.cancel().catch(() => {});
+        return;
+      }
     }
-    consume(decoder.decode(), true);
+    if (consume(decoder.decode(), true)) return;
     if (buffer.trim()) dispatch(buffer);
   }
 
