@@ -1774,6 +1774,7 @@
   padding: 0.4em 0.65em;
   text-align: start;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .asst-history-search {
