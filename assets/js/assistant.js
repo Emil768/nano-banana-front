@@ -58,13 +58,16 @@
   let listVersion = 0;
   let nextChats = null;
   let searchTimer;
-  const search = el("input", "asst-history-search");
+  const searchWrap = el("label", "asst-history-search");
+  searchWrap.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>';
+  const search = el("input");
   search.type = "search";
   search.placeholder = "Поиск по чатам";
   search.setAttribute("aria-label", search.placeholder);
   const moreChats = button("b b--g b--s asst-more", "Показать ещё", () => void loadConversations(true));
-  search.hidden = moreChats.hidden = true;
-  chatsEl.before(search);
+  searchWrap.hidden = moreChats.hidden = true;
+  searchWrap.appendChild(search);
+  chatsEl.before(searchWrap);
   chatsEl.after(moreChats);
   search.addEventListener("input", () => {
     listVersion++;
@@ -335,7 +338,7 @@
       : trial
         ? "Ассистент на 30 дней открывается в пакетах от 499 ₽. Генерации из пакета не сгорают."
         : state?.tier === "ultra" ? "" : "В старших тарифах лимит больше и обновляется чаще.";
-    const note = noteCard(title, text, hardCap ? null : ["Выбрать пакет", openPlans]);
+    const note = noteCard(title, text, hardCap || state?.tier === "ultra" ? null : ["Выбрать пакет", openPlans]);
     note.classList.add("asst-note--limit");
     feedIn.appendChild(note);
     scrollToBottom(true);
@@ -886,13 +889,107 @@
 
   /* ---------- Диалоги ---------- */
 
+  const titlePlaceholder = $("asst-title-placeholder");
+  const titleDrafts = new Map();
+  let activeTitle = null;
+
   function setTitle(title) {
-    titleEl.textContent = title || "Новый чат";
+    const id = conversationId == null ? null : String(conversationId);
+    if (activeTitle && activeTitle.id !== id) {
+      const previous = activeTitle;
+      activeTitle = null;
+      void saveTitle(previous);
+    }
+    const label = title || "Новый чат";
+    if (id) {
+      activeTitle = titleDrafts.get(id);
+      if (!activeTitle) {
+        activeTitle = { id, saved: label, value: label, timer: null, inFlight: null };
+        titleDrafts.set(id, activeTitle);
+      } else if (!activeTitle.inFlight && activeTitle.value === activeTitle.saved) {
+        activeTitle.saved = activeTitle.value = label;
+      }
+    }
+    titlePlaceholder.hidden = Boolean(activeTitle);
+    titleEl.hidden = !activeTitle;
+    titleEl.value = activeTitle?.value || "";
   }
+
+  function discardCleanTitle(draft) {
+    if (draft !== activeTitle && !draft.inFlight && draft.value.trim() === draft.saved) {
+      titleDrafts.delete(draft.id);
+    }
+  }
+
+  async function saveTitle(draft) {
+    clearTimeout(draft.timer);
+    draft.timer = null;
+    if (draft.inFlight) return;
+    const title = draft.value.trim();
+    if (!title || title === draft.saved) {
+      if (draft !== activeTitle || document.activeElement !== titleEl) {
+        draft.value = draft.saved;
+        if (draft === activeTitle) titleEl.value = draft.saved;
+      }
+      discardCleanTitle(draft);
+      return;
+    }
+
+    draft.inFlight = title;
+    let saved = false;
+    try {
+      const { ok, data } = await api(`/api/assistant/conversations/${encodeURIComponent(draft.id)}`, {
+        method: "PATCH", body: JSON.stringify({ title }),
+      });
+      if (!ok) throw new Error();
+      draft.saved = data.conversation.title;
+      if (draft.value.trim() === title && (draft !== activeTitle || document.activeElement !== titleEl)) {
+        draft.value = draft.saved;
+        if (draft === activeTitle) titleEl.value = draft.saved;
+      }
+      const match = conversations.find((item) => String(item.id) === draft.id);
+      if (match) match.title = draft.saved;
+      saved = true;
+      renderChats();
+    } catch {
+      showToast("Название не сохранилось. Нажми Enter или попробуй изменить его снова.");
+    } finally {
+      draft.inFlight = null;
+      if (saved && !draft.timer && draft.value.trim() !== title) void saveTitle(draft);
+      else discardCleanTitle(draft);
+    }
+  }
+
+  function scheduleTitleSave(event) {
+    if (!activeTitle || event.isComposing) return;
+    const draft = activeTitle;
+    draft.value = titleEl.value;
+    clearTimeout(draft.timer);
+    draft.timer = setTimeout(() => void saveTitle(draft), 700);
+  }
+
+  titleEl.addEventListener("input", scheduleTitleSave);
+  titleEl.addEventListener("compositionstart", () => {
+    if (activeTitle) clearTimeout(activeTitle.timer);
+  });
+  titleEl.addEventListener("compositionend", scheduleTitleSave);
+  titleEl.addEventListener("blur", () => {
+    if (activeTitle) void saveTitle(activeTitle);
+  });
+  titleEl.addEventListener("keydown", (event) => {
+    if (!activeTitle || event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      activeTitle.value = activeTitle.inFlight ?? activeTitle.saved;
+      titleEl.value = activeTitle.value;
+    }
+    titleEl.blur();
+  });
 
   function renderChats() {
     chatsEl.textContent = "";
-    search.hidden = !authed;
+    searchWrap.hidden = !authed;
     moreChats.hidden = !authed || !nextChats;
     if (!authed) return;
     if (!conversations.length) {
@@ -914,38 +1011,7 @@
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/><path d="M9 7V4h6v3"/></svg>';
 
       const row = el("div", "asst-chat-row");
-      const rename = button("asst-chat__rename", "✎", () => {
-        if (sending || row.querySelector("form")) return;
-        const editor = el("form", "asst-chat-edit");
-        const field = el("input", "asst-history-search");
-        field.value = c.title;
-        field.maxLength = 100;
-        field.required = true;
-        field.setAttribute("aria-label", "Название чата");
-        editor.append(field, button("b b--y b--s", "Сохранить"), button("b b--g b--s", "Отмена", renderChats));
-        editor.children[1].type = "submit";
-        editor.addEventListener("submit", async (event) => {
-          event.preventDefault();
-          if (!field.value.trim() || field.disabled) return;
-          field.disabled = true;
-          try {
-            const { ok, data } = await api(`/api/assistant/conversations/${encodeURIComponent(c.id)}`, {
-              method: "PATCH", body: JSON.stringify({ title: field.value }),
-            });
-            if (!ok) throw new Error();
-            c.title = data.conversation.title;
-            if (String(c.id) === String(conversationId)) setTitle(c.title);
-            renderChats();
-          } catch {
-            field.disabled = false;
-            showToast("Не удалось переименовать чат");
-          }
-        });
-        row.replaceChildren(editor);
-        field.focus();
-      });
-      rename.setAttribute("aria-label", "Переименовать чат");
-      row.append(b, rename, del);
+      row.append(b, del);
       chatsEl.appendChild(row);
     });
   }
@@ -1449,12 +1515,11 @@
       if (!terminal) throw new Error("Missing assistant terminal event");
       if (terminal.failed) {
         restore();
-        if (failure?.state) {
-          lastState = failure.state;
-          renderUsage(failure.state);
+        if (failure?.code === "LIMIT_REACHED") showRequestLimit(failure);
+        else {
+          const action = imageError?.code === "insufficient_balance" ? ["Пополнить", openPlans] : ["Повторить", retry];
+          feedIn.appendChild(noteCard("Ответ не завершён", failure?.message || "Попробуй ещё раз.", action, true));
         }
-        const action = imageError?.code === "insufficient_balance" ? ["Пополнить", openPlans] : ["Повторить", retry];
-        feedIn.appendChild(noteCard("Ответ не завершён", failure?.message || "Попробуй ещё раз.", action, true));
       } else if (terminal.replayed) {
         recordSuccess(terminal);
         sending = false;
@@ -1489,6 +1554,23 @@
     }
   }
 
+  function showRequestLimit({ state, limit_reason: reason }) {
+    if (state) {
+      lastState = state;
+      renderUsage(state);
+      if (state.blocked) return;
+    }
+    const hardCap = reason === "hard_cap";
+    const paid = state?.mode === "tier";
+    const resets = state?.window_resets_at;
+    const next = hardCap ? "Лимит обновится завтра в 00:00 МСК."
+      : paid && resets ? `Окно лимита обновится в ${formatTime(resets)}.`
+      : paid ? "Лимит обновится в следующем окне." : "Расширенный лимит откроется после выбора пакета.";
+    const action = hardCap || state?.tier === "ultra" ? null : [paid ? "Обновить тариф" : "Выбрать пакет", openPlans];
+    feedIn.appendChild(noteCard("Не хватает лимита на этот запрос", `${next} Можно сократить запрос или начать новый чат.`, action, true));
+    scrollToBottom(true);
+  }
+
   function handleRequestError(status, data) {
     if (status === 401) {
       authed = false;
@@ -1497,8 +1579,7 @@
       return;
     }
     if (data?.code === "LIMIT_REACHED") {
-      lastState = data.state;
-      renderUsage(data.state);
+      showRequestLimit(data);
       return;
     }
     if (data?.code === "ASSISTANT_UNAVAILABLE") {

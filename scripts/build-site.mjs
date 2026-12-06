@@ -359,6 +359,7 @@ const partials = {
 const editPrompts = loadEditPrompts();
 const indexScriptVersion = assetVersion("/assets/js/index.js");
 const siteStyleVersion = assetVersion("/assets/css/site.css");
+const assistantStyleVersion = assetVersion("/assets/css/assistant.css");
 const pageFiles = readdirSync(join(ROOT, "src/pages")).filter((f) => f.endsWith(".html"));
 const built = [];
 
@@ -391,7 +392,7 @@ for (const file of pageFiles) {
     sb_class: meta.sidebar === "collapsed" ? " collapsed" : "",
     // "noindex, follow" — страница работает по ссылке, но не индексируется
     robots: meta.robots || "index, follow",
-    head: fill([head, jsonLd(meta, canonical)].filter(Boolean).join("\n"), { version }),
+    head: fill([head, jsonLd(meta, canonical)].filter(Boolean).join("\n"), { version, assistant_style_version: assistantStyleVersion }),
     content: fill(content, contentVars),
     modals: partials.modals,
     scripts: (meta.scripts || [])

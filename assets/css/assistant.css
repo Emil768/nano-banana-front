@@ -1053,21 +1053,8 @@
     background: var(--sb-bg);
   }
 
-  /* Чипсы — в одну строку со скроллом */
   .asst-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin: 0 -12px 8px;
-    padding: 0 12px;
-  }
-
-  .asst-chips::-webkit-scrollbar {
     display: none;
-  }
-
-  .asst-chip {
-    height: 34px;
   }
 
   /* 16px — чтобы iOS не зумил поле при фокусе */
@@ -1145,7 +1132,7 @@
 }
 
 .asst-chat-row .asst-chat {
-  padding-right: 68px;
+  padding-right: 40px;
 }
 
 .asst-chat__del {
@@ -1169,7 +1156,7 @@
 
 .asst-chat-row:hover .asst-chat__del,
 .asst-chat__del:focus-visible,
-.asst-chat-row .asst-chat.is-on ~ .asst-chat__del {
+.asst-chat-row .asst-chat.is-on + .asst-chat__del {
   opacity: 1;
 }
 
@@ -1791,34 +1778,75 @@
 
 .asst-history-search {
   box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 36px;
+  gap: 8px;
+  padding-inline: 10px;
+  border: 1px solid var(--field-line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+}
+
+.asst-history-search:focus-within {
+  border-color: var(--muted-2);
+}
+
+.asst-history-search svg {
+  flex: none;
+}
+
+.asst-history-search input {
   width: 100%;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 400 14px/1.3 var(--font-body);
+}
+
+.asst-history-search input:focus-visible {
+  outline: none;
+}
+
+.asst-history-search input::placeholder {
+  color: var(--muted);
+}
+
+.asst-top__title-input {
+  box-sizing: border-box;
+  width: min(100%, 32ch);
+  max-width: 100%;
+  min-width: min(100%, 6ch);
+  margin-inline-start: -6px;
+  padding: 3px 5px;
+  border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: inherit;
-  font: inherit;
+  color: var(--text);
+  cursor: text;
 }
 
-.asst-chat-edit {
-  width: 100%;
+@supports (field-sizing: content) {
+  .asst-top__title-input {
+    field-sizing: content;
+    width: auto;
+  }
 }
 
-.asst-chat-edit .b {
-  margin: 4px 4px 0 0;
+.asst-top__title-input:hover,
+.asst-top__title-input:focus {
+  border-color: var(--field-line);
+  background: var(--card);
 }
 
-.asst-chat__rename {
-  position: absolute;
-  inset-inline-end: 35px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 30px;
-  min-height: 36px;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
+.asst-top__title-input:focus-visible {
+  border-color: var(--muted-2);
+  outline: none;
 }
 
 .asst-form__send[hidden],

@@ -73,7 +73,7 @@
 }
 -->
 <!--head-->
-    <link rel="stylesheet" href="/assets/css/assistant.css?v={{version}}" />
+    <link rel="stylesheet" href="/assets/css/assistant.css?v={{assistant_style_version}}" />
 <!--/head-->
           <div class="asst" id="asst">
             <aside class="asst-side" id="asst-side" aria-label="Чаты">
@@ -102,7 +102,8 @@
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
                 </button>
                 <div class="asst-top__title">
-                  <div class="asst-top__h" id="asst-title">&nbsp;</div>
+                  <div class="asst-top__h" id="asst-title-placeholder">Новый чат</div>
+                  <input class="asst-top__h asst-top__title-input" id="asst-title" type="text" aria-label="Название чата" title="Нажми, чтобы изменить название" maxlength="100" autocomplete="off" enterkeyhint="done" hidden />
                   <span class="asst-top__model"><span class="asst-dot" aria-hidden="true"></span><span data-asst-model>GPT-6 Luna</span></span>
                 </div>
                 <button class="asst-model" type="button" disabled title="Выбор модели скоро" aria-label="Модель: GPT-6 Luna, выбор модели скоро">
