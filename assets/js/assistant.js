@@ -25,37 +25,30 @@
   const imageChoice = $("asst-image-choice");
   const imageSize = $("asst-image-size");
   const imageAlpha = $("asst-image-alpha");
-  const imageOutput = $("asst-image-output");
-  const banana21 = "gemini-nano-banana-2.1";
   const banana3 = "gemini-nano-banana-3";
   const imageSettingsKey = "nano_assistant_image_settings";
 
   function imageOptionsFromForm() {
     if (!imageSettings) return undefined;
-    const model = imageSettings.querySelector('input[name="asst-image-model"]:checked')?.value;
-    return model === banana3
-      ? { model, size: imageSize.value === "2K" ? "2K" : "1K", transparent: imageAlpha.checked }
-      : { model: banana21, size: "1K", transparent: false };
+    return { model: banana3, size: imageSize.value === "2K" ? "2K" : "1K", transparent: imageAlpha.checked };
   }
 
   if (imageSettings) {
     const updateImageSettings = () => {
-      const { model, size, transparent } = imageOptionsFromForm();
-      const advanced = model === banana3;
-      imageOutput.hidden = !advanced;
-      imageChoice.textContent = advanced ? `Nano Banana 3 · ${size}${transparent ? " · PNG" : ""}` : "Nano Banana 2.1";
+      const options = imageOptionsFromForm();
+      const { size, transparent } = options;
+      imageChoice.textContent = `Nano Banana 3 · ${size}${transparent ? " · PNG" : ""}`;
       try {
-        localStorage.setItem(imageSettingsKey, JSON.stringify({
-          model, size: imageSize.value, transparent: imageAlpha.checked,
-        }));
+        localStorage.setItem(imageSettingsKey, JSON.stringify(options));
       } catch { /* Выбор доступен в текущей вкладке. */ }
     };
     try {
       const saved = JSON.parse(localStorage.getItem(imageSettingsKey) || "null");
-      if (saved?.model === banana3) imageSettings.querySelector(`input[value="${banana3}"]`).checked = true;
-      imageSize.value = saved?.size === "2K" ? "2K" : "1K";
-      imageAlpha.checked = saved?.transparent === true;
-    } catch { /* Используем начальную модель. */ }
+      if (saved?.model === banana3) {
+        imageSize.value = saved.size === "2K" ? "2K" : "1K";
+        imageAlpha.checked = saved.transparent === true;
+      }
+    } catch { /* Используем начальные настройки. */ }
     updateImageSettings();
     imageSettings.addEventListener("change", updateImageSettings);
     document.addEventListener("pointerdown", event => {

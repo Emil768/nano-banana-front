@@ -779,19 +779,6 @@
   font-size: 13px;
 }
 
-.asst-image-settings__panel fieldset {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.asst-image-settings__panel legend {
-  padding: 0 0 4px;
-  color: var(--muted);
-}
-
 .asst-image-settings__panel label {
   display: flex;
   align-items: center;
@@ -799,30 +786,9 @@
   min-height: 34px;
 }
 
-.asst-image-settings__panel fieldset label {
-  min-height: 44px;
-  padding: 4px 6px;
-  border-radius: 9px;
-  cursor: pointer;
-}
-
-.asst-image-settings__panel fieldset label:hover { background: var(--sb-bg); }
-
 .asst-image-settings__panel input { accent-color: var(--accent); }
 
-.asst-image-settings__panel small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.asst-image-settings__output {
-  padding-top: 6px;
-  margin-top: 6px;
-  border-top: 1px solid var(--field-line);
-}
-
-.asst-image-settings__output select {
+.asst-image-settings__panel select {
   min-height: 30px;
   padding: 2px 7px;
   border: 1px solid var(--field-line);
