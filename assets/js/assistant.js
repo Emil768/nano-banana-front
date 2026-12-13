@@ -21,6 +21,53 @@
   const fileInput = $("asst-file");
   const attachList = $("asst-attach-list");
   const toast = $("toast");
+  const imageSettings = $("asst-image-settings");
+  const imageChoice = $("asst-image-choice");
+  const imageSize = $("asst-image-size");
+  const imageAlpha = $("asst-image-alpha");
+  const imageOutput = $("asst-image-output");
+  const banana21 = "gemini-nano-banana-2.1";
+  const banana3 = "gemini-nano-banana-3";
+  const imageSettingsKey = "nano_assistant_image_settings";
+
+  function imageOptionsFromForm() {
+    if (!imageSettings) return undefined;
+    const model = imageSettings.querySelector('input[name="asst-image-model"]:checked')?.value;
+    return model === banana3
+      ? { model, size: imageSize.value === "2K" ? "2K" : "1K", transparent: imageAlpha.checked }
+      : { model: banana21, size: "1K", transparent: false };
+  }
+
+  if (imageSettings) {
+    const updateImageSettings = () => {
+      const { model, size, transparent } = imageOptionsFromForm();
+      const advanced = model === banana3;
+      imageOutput.hidden = !advanced;
+      imageChoice.textContent = advanced ? `Nano Banana 3 · ${size}${transparent ? " · PNG" : ""}` : "Nano Banana 2.1";
+      try {
+        localStorage.setItem(imageSettingsKey, JSON.stringify({
+          model, size: imageSize.value, transparent: imageAlpha.checked,
+        }));
+      } catch { /* Выбор доступен в текущей вкладке. */ }
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem(imageSettingsKey) || "null");
+      if (saved?.model === banana3) imageSettings.querySelector(`input[value="${banana3}"]`).checked = true;
+      imageSize.value = saved?.size === "2K" ? "2K" : "1K";
+      imageAlpha.checked = saved?.transparent === true;
+    } catch { /* Используем начальную модель. */ }
+    updateImageSettings();
+    imageSettings.addEventListener("change", updateImageSettings);
+    document.addEventListener("pointerdown", event => {
+      if (!imageSettings.contains(event.target)) imageSettings.open = false;
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && imageSettings.open) {
+        imageSettings.open = false;
+        imageSettings.querySelector("summary").focus();
+      }
+    });
+  }
 
   const MAX_CHARS = 2000;
   const MAX_IMAGES = 4; // как на обычной генерации
@@ -94,6 +141,17 @@
     if (turn.goals.has(goal)) return;
     turn.goals.add(goal);
     analytics(goal, { kind: turn.kind, ...payload });
+  }
+
+  function failureCategory(code, status) {
+    code = String(code || "").toUpperCase();
+    if (code === "INSUFFICIENT_BALANCE" || status === 402) return "insufficient_balance";
+    if (code === "GENERATION_SAFETY" || code === "TRANSPARENT_SAFETY") return "safety";
+    if (["EMPTY", "TOO_LONG", "BAD_IMAGE", "TOO_MANY_IMAGES", "TOO_MANY_FILES",
+      "INVALID_REQUEST_ID", "INVALID_ARGUMENTS", "EMPTY_PROMPT", "MISSING_IMAGE_DATA",
+      "INVALID_IMAGE_OPTIONS", "MISSING_REFERENCE"].includes(code)) return "validation";
+    if (code === "BUSY" || code === "RATE_LIMIT") return "busy";
+    return "technical";
   }
   let blocked = false;
   /** @type {{ id: number, url: string, preview: string, uploading: boolean }[]} */
@@ -594,7 +652,7 @@
   }
 
   /** В ленте — превью 512px, по клику и в «Скачать» — оригинал. */
-  function imageCard({ id, url, preview_url, prompt, model, aspect_ratio, expires_at }, { reveal = false } = {}) {
+  function imageCard({ id, url, preview_url, prompt, model, image_size, aspect_ratio, expires_at }, { reveal = false } = {}) {
     // reveal — проявление после генерации: из размытия, маской кругом из центра
     const card = el("div", `asst-img${reveal ? " asst-img--reveal" : ""}`);
     const img = el("img", "asst-img__pic");
@@ -612,7 +670,7 @@
     const meta = el("div", "asst-img__meta");
     const tags = el("div", "asst-img__tags");
     tags.append(el("span", "asst-badge", "−1 генерация"));
-    const info = [model, aspect_ratio].filter(Boolean).join(" · ");
+    const info = [model, image_size, aspect_ratio].filter(Boolean).join(" · ");
     if (info) tags.append(el("span", "", info));
     meta.appendChild(tags);
 
@@ -682,7 +740,7 @@
     const key = requestId + goal;
     if (goals.has(key)) return;
     goals.add(key);
-    const category = result?.status === 402 ? "insufficient_balance" : result ? "generation_or_save" : "network";
+    const category = result ? failureCategory(result.data?.code, result.status) : "network";
     analytics(goal, {
       kind: "image_retry", elapsed_ms: Math.round(ms),
       ...(result?.ok ? { model: result.data.image?.model || result.data.image_model } : { category }),
@@ -793,7 +851,7 @@
   // Какой кадр реально придёт: GPT Image умеет 1024×1024, 1024×1536 и 1536×1024
   const GEN_FRAME = { "1:1": "1 / 1", "3:4": "2 / 3", "9:16": "2 / 3", "4:3": "3 / 2", "16:9": "3 / 2" };
 
-  function genCard({ aspect_ratio } = {}) {
+  function genCard({ aspect_ratio, image_size } = {}) {
     const wrap = el("div", "asst-gen");
     const card = el("div", "asst-img asst-gen__card");
     const stage = el("div", "asst-gen__stage");
@@ -820,7 +878,7 @@
       stop();
       loading = true;
       wrap.classList.remove("is-error");
-      hint.textContent = ["Обычно 20–60 секунд", aspect_ratio].filter(Boolean).join(" · ");
+      hint.textContent = [image_size ? "Ожидаем изображение" : "Обычно 20–60 секунд", image_size, aspect_ratio].filter(Boolean).join(" · ");
       const startedAt = Date.now();
       let lastStep = "";
       const tick = () => {
@@ -1295,7 +1353,7 @@
       showToast("Фото больше 10 МБ");
       return;
     }
-    const a = { id: ++attachSeq, type: "image", path: "", preview: URL.createObjectURL(file), uploading: true };
+    const a = { id: ++attachSeq, type: "image", path: "", preview: URL.createObjectURL(file), uploading: true, originalFile: file };
     attachments.push(a);
     renderAttachments();
     try {
@@ -1328,7 +1386,7 @@
       showToast("Файл больше 10 МБ");
       return;
     }
-    const a = { id: ++attachSeq, type: "file", path: "", name: file.name, size: file.size, uploading: true };
+    const a = { id: ++attachSeq, type: "file", path: "", name: file.name, size: file.size, uploading: true, originalFile: file };
     attachments.push(a);
     renderAttachments();
     try {
@@ -1346,7 +1404,7 @@
     }
   }
 
-  async function send(text, previous = retryTurn) {
+  async function send(text, previous = retryTurn, imageOptions = imageOptionsFromForm()) {
     const message = String(text || "").trim();
     if (!message || sending || loadingHistory || isUploading()) return;
     if (!authed) {
@@ -1369,18 +1427,19 @@
     const filePaths = readyFiles.map((a) => a.path);
     // Локальные превью остаются в ленте — не освобождаем их при очистке
     const localPhotos = readyPhotos.map((a) => ({ url: a.preview }));
-    const signature = JSON.stringify([conversationId, message, imagePaths, filePaths]);
+    const signature = JSON.stringify([conversationId, message, imagePaths, filePaths, imageOptions]);
     const isRetry = previous?.signature === signature;
     const turn = isRetry ? previous : {
-      id: crypto.randomUUID(), signature, goals: new Set(),
+      id: crypto.randomUUID(), signature, goals: new Set(), imageOptions,
       kind: filePaths.length ? "document" : imagePaths.length ? "image_input" : "text",
     };
     const started = performance.now();
     const controller = new AbortController();
     const elapsed = () => Math.round(performance.now() - started);
-    activeTurn = { id: turn.id, controller };
+    activeTurn = { id: turn.id, controller, message, attachments: ready };
     retryTurn = null;
-    if (isRetry) analytics("assistant_response_retry", { kind: turn.kind });
+    if (imageSettings) imageSettings.open = false;
+    if (isRetry) endGoal(turn, "assistant_response_retry");
     else endGoal(turn, "assistant_message_send");
     sending = true;
     input.value = "";
@@ -1410,7 +1469,7 @@
       autoGrow();
       retryTurn = turn;
     };
-    const retry = () => void send(input.value, turn);
+    const retry = () => void send(input.value, turn, turn.imageOptions);
     const recordSuccess = (receipt) => {
         const params = { model: receipt.model, elapsed_ms: receipt.elapsed_ms ?? elapsed() };
         if (receipt.text_saved) endGoal(turn, "assistant_response_success", params);
@@ -1434,7 +1493,10 @@
         credentials: "include",
         headers,
         signal: controller.signal,
-        body: JSON.stringify({ request_id: turn.id, conversation_id: conversationId, message, image_paths: imagePaths, file_paths: filePaths }),
+        body: JSON.stringify({
+          request_id: turn.id, conversation_id: conversationId, message,
+          image_paths: imagePaths, file_paths: filePaths, image_options: turn.imageOptions,
+        }),
       });
 
       const isStream = (response.headers.get("content-type") || "").includes("text/event-stream");
@@ -1517,8 +1579,11 @@
         restore();
         if (failure?.code === "LIMIT_REACHED") showRequestLimit(failure);
         else {
-          const action = imageError?.code === "insufficient_balance" ? ["Пополнить", openPlans] : ["Повторить", retry];
-          feedIn.appendChild(noteCard("Ответ не завершён", failure?.message || "Попробуй ещё раз.", action, true));
+          const noBalance = failureCategory(imageError?.code || failure?.code) === "insufficient_balance";
+          const action = noBalance ? ["Пополнить", openPlans] : ["Повторить", retry];
+          const title = noBalance ? "Не хватает генераций" : "Ответ не завершён";
+          const message = noBalance ? "Для картинки нужна 1 генерация. Пополни баланс и отправь запрос ещё раз." : failure?.message || "Попробуй ещё раз.";
+          feedIn.appendChild(noteCard(title, message, action, true));
         }
       } else if (terminal.replayed) {
         recordSuccess(terminal);
@@ -1540,12 +1605,16 @@
       typing.remove();
       if (failure) {
         const code = String(failure.code || "SERVER");
-        const category = /^(UPSTREAM|EMPTY_RESPONSE|SAVE|ACCOUNT_CHANGED|EXPIRED|LIMIT_REACHED|NETWORK|BUSY|RATE_LIMIT|IMAGE_FAILED|INSUFFICIENT_BALANCE|CANCELLED|SERVER)$/.test(code) ? code.toLowerCase() : "other";
-        const params = { category, elapsed_ms: elapsed() };
-        if (code === "CANCELLED") endGoal(turn, "assistant_response_cancel", params);
-        else if (code === "LIMIT_REACHED") endGoal(turn, "assistant_limit_reached", params);
-        else endGoal(turn, "assistant_response_error", params);
-        if (imageError || failure.image) endGoal(turn, "assistant_image_error", params);
+        const elapsed_ms = elapsed();
+        if (code === "CANCELLED") endGoal(turn, "assistant_response_cancel", { category: "cancelled", elapsed_ms });
+        else if (code === "LIMIT_REACHED") endGoal(turn, "assistant_limit_reached", { category: "limit", elapsed_ms });
+        else if (code !== "NETWORK") {
+          // При обрыве потока итог неизвестен до проверки квитанции повтором.
+          const category = failureCategory(imageError?.code || code);
+          const goal = imageError || failure.image || code === "IMAGE_FAILED"
+            ? "assistant_image_error" : "assistant_response_error";
+          endGoal(turn, goal, { category, elapsed_ms });
+        }
       }
       activeTurn = null;
       sending = false;
@@ -1731,6 +1800,34 @@
 
   /* ---------- Старт ---------- */
 
+  readCheckoutDraft = () => ({
+    conversationId,
+    message: input.value || activeTurn?.message || "",
+    attachments: (attachments.length ? attachments : activeTurn?.attachments || [])
+      .map(({ type, path, name, size, truncated, originalFile }) =>
+        ({ type, path, name, size, truncated, originalFile })),
+  });
+
+  function restoreCheckoutInput(draft) {
+    if (!draft) return;
+    if (!input.value.trim()) input.value = draft.message || "";
+    if (!attachments.length) {
+      for (const file of draft.attachments) {
+        if (file.path) {
+          attachments.push({
+            ...file, id: ++attachSeq, uploading: false,
+            preview: file.type === "image" && file.originalFile ? URL.createObjectURL(file.originalFile) : "",
+          });
+        } else if (file.originalFile) {
+          if (file.type === "image") void uploadAttachment(file.originalFile);
+          else void uploadDocument(file.originalFile);
+        }
+      }
+    }
+    renderAttachments();
+    autoGrow();
+  }
+
   async function init() {
     mountSiteNav();
     // Короткая подсказка в поле на узком экране (и при повороте/ресайзе)
@@ -1743,6 +1840,7 @@
     narrow.addEventListener?.("change", syncPlaceholder);
     renderChats();
     const fromUrl = new URLSearchParams(window.location.search).get("c");
+    let checkoutDraft;
     setLoading(true);
     try {
       const auth = await fetchAuthMeCached({ maxAgeMs: 0 });
@@ -1751,6 +1849,7 @@
         renderGuestUsage();
         renderGreeting("");
       } else {
+        checkoutDraft = await takeCheckoutDraft(auth);
         setBalance(auth.balance);
         renderGreeting(usernameFromAuth(auth));
         await Promise.all([loadState(), loadConversations()]);
@@ -1766,12 +1865,17 @@
     }
 
     // Ссылка на диалог — открываем его, иначе новый чат с приветствием
-    if (authed && fromUrl) {
-      const opened = await openConversation(fromUrl);
-      if (opened !== false) return;
+    const target = fromUrl || checkoutDraft?.conversationId;
+    if (authed && target) {
+      const opened = await openConversation(target);
+      if (opened !== false) {
+        restoreCheckoutInput(checkoutDraft);
+        return;
+      }
     }
     setTitle("Новый чат");
     clearFeed(true);
+    restoreCheckoutInput(checkoutDraft);
   }
 
   const usernameFromAuth = (auth) =>

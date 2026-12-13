@@ -1,6 +1,7 @@
 <!--meta
 {
   "path": "/",
+  "lastmod": "2026-12-13",
   "nav": "photo",
   "gen": "photo",
   "priority": 1.0,
@@ -57,7 +58,7 @@
     ["Сколько стоит генерация фото в Нано Банана?", "Пакеты начинаются от <strong>99 рублей</strong> за 10 генераций. Есть тарифы на {{gens_list}} генераций — чем больше пакет, тем ниже цена за одно фото. Пакеты от {{price_from}} рублей открывают ИИ-ассистента на {{tier_days}} дней. Генерации не сгорают."],
     ["Как сгенерировать фото по описанию бесплатно?", "Войдите через Telegram или Google и опишите текстом, какое изображение хотите получить. Первая генерация — бесплатно, оплата понадобится только для следующих."],
     ["Можно ли редактировать своё фото, а не только генерировать с нуля?", "Да. Прикрепите до 4 своих фото и напишите, что нужно изменить или в каком стиле обработать — нейросеть вернёт отредактированный вариант."],
-    ["Можно ли сгенерировать видео, а не только фото?", "Да, в разделе <a href=\"/ozhivit-foto/\">«Оживить фото»</a> фото превращается в видео на 5 или 10 секунд — со звуком или без."],
+    ["Можно ли сгенерировать видео, а не только фото?", "Да, в разделе <a href=\"/ozhivit-foto/\">«Оживить фото»</a> фото превращается в видео на 5 или 10 секунд."],
     ["Работает ли без VPN и на русском?", "Да. Сайт и бот работают из России без VPN, промт можно писать на русском, оплата — через СБП."],
     ["Сколько времени занимает генерация одного фото?", "Обычно результат готов за 20–60 секунд, в редких случаях — до пары минут в зависимости от загруженности сервиса."],
     ["Есть ли условия и реквизиты продавца?", "Да. Условия оказания услуг и реквизиты указаны в <a href=\"/offer.pdf\" target=\"_blank\" rel=\"noopener noreferrer\">публичной оферте</a>. Техподдержка — <a href=\"https://t.me/NeiroBananchik_Support\" target=\"_blank\" rel=\"noopener noreferrer\">в Telegram</a>."],
@@ -130,16 +131,6 @@
                   <img src="/assets/images/attachment.svg" alt="" width="18" height="18" decoding="async" />
                 </button>
                 <span class="gen-meta__files"><span id="home-files-count">0/4</span> фото</span>
-                <button
-                  id="home-photo-transparent"
-                  class="switch"
-                  type="button"
-                  role="switch"
-                  aria-checked="false"
-                >
-                  Прозрачный фон
-                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
-                </button>
                 <div class="sp"></div>
                 <button id="home-generate" class="gen-submit__btn" type="button">Создать</button>
               </div>
@@ -183,7 +174,7 @@
               <a class="card tool" href="/ozhivit-foto/">
                 <span class="tool__ic">{{i_video}}</span>
                 <h3 class="h3">Оживить фото</h3>
-                <span class="tool__text">Фото превращается в видео на 5 или 10 секунд, со звуком или без</span>
+                <span class="tool__text">Фото превращается в видео на 5 или 10 секунд</span>
                 <span class="tool__more">Открыть {{i_arrow}}</span>
               </a>
               <a class="card tool" href="/promt-po-foto/">
@@ -227,7 +218,7 @@
                     <span class="ba__badge">Фото</span>
                   </div>
                   <div class="ba__tile">
-                    <video src="/assets/images/rules/video_ref_res.mp4" poster="/assets/images/rules/video_ref_poster.jpg" autoplay loop muted playsinline preload="none">
+                    <video src="/assets/images/rules/video_ref_res.mp4" poster="/assets/images/rules/video_ref_poster.jpg" controls loop muted playsinline preload="none">
                       <track kind="captions" src="/assets/captions/empty.vtt" srclang="ru" label="Без звука" />
                     </video>
                     <span class="ba__badge ba__badge--accent">Видео</span>

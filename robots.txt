@@ -2,8 +2,11 @@ User-agent: *
 Disallow: /api/
 Disallow: /admin/
 Disallow: /*?prompt=
+Disallow: /*?*&prompt=
 Disallow: /*?session=
+Disallow: /*?*&session=
 Disallow: /*?c=
+Disallow: /*?*&c=
 Allow: /
 
 Sitemap: https://nanobananaa.ru/sitemap.xml

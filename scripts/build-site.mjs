@@ -112,7 +112,7 @@ const TOOLS = [
 
 // collapsed — сайдбар свёрнут в полосу иконок (страница ассистента):
 // подпись уходит в title, бейдж становится точкой (это делает CSS)
-function sidebarNav(active, collapsed = false) {
+function sidebarNav(active, collapsed, faqHref) {
   const item = ({ key, href, label, icon, tag, hl }) => {
     const on = key === active;
     return `            <a class="nav__item${on ? " is-on" : ""}${hl ? " nav__item--hl" : ""}" href="${href}"${
@@ -127,7 +127,7 @@ function sidebarNav(active, collapsed = false) {
     '            <div class="nav__label">Сервис</div>',
     item({ key: "-", href: "/#pricing", label: "Тарифы", icon: "tag" }),
     item({ key: "-", href: "/#reviews", label: "Отзывы", icon: "star" }),
-    item({ key: "-", href: "#faq", label: "Вопросы", icon: "help" }),
+    item({ key: "-", href: faqHref, label: "Вопросы", icon: "help" }),
     item({ key: "rules", href: "/pravila/", label: "Правила", icon: "shield" }),
   ].join("\n");
 }
@@ -398,7 +398,7 @@ for (const file of pageFiles) {
     scripts: (meta.scripts || [])
       .map((src) => `    <script src="${src}?v=${assetVersion(src)}"></script>`)
       .join("\n"),
-    sidebar_nav: sidebarNav(meta.nav, meta.sidebar === "collapsed"),
+    sidebar_nav: sidebarNav(meta.nav, meta.sidebar === "collapsed", meta.faq?.length ? "#faq" : "/#faq"),
     mobile_nav: mobileNav(meta.nav),
     logo_svg: LOGO_SVG,
     menu_svg: svg(ICON.menu),
@@ -418,14 +418,13 @@ for (const file of pageFiles) {
 
 /* ---------- sitemap.xml ---------- */
 
-// В sitemap — только индексируемые страницы
+// lastmod в метаданных меняется при существенном обновлении страницы, а не при сборке.
 const urls = built
   .filter((m) => !String(m.robots || "").includes("noindex"))
   .sort((a, b) => (b.priority || 0.5) - (a.priority || 0.5))
   .map(
     (m) => `  <url>
-    <loc>${SITE}${m.path}</loc>
-    <lastmod>${today}</lastmod>
+    <loc>${SITE}${m.path}</loc>${m.lastmod ? `\n    <lastmod>${m.lastmod}</lastmod>` : ""}
     <priority>${(m.priority || 0.8).toFixed(1)}</priority>
   </url>`
   )

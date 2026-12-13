@@ -4080,6 +4080,22 @@ mark,
   
 }
 
+@media (max-width: 360px) {
+  .mtop {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+
+  .mtop .logo {
+    gap: 6px;
+    margin-inline-end: auto;
+  }
+
+  .mtop > .sp {
+    display: none;
+  }
+}
+
 @media (max-width: 560px) {
   .h1 {
     font-size: 26px;

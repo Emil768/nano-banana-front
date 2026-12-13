@@ -84,7 +84,6 @@ const HOME_VIDEO_POLL_MS = 60_000;
 const HOME_VIDEO_MAX_POLL_TICKS = 120;
 let homeMode = "photo"; // "photo" | "video"
 let homeVideoDuration = "5";
-let homeTransparentBg = false;
 let homeVideoPollTimer = null;
 
 /**
@@ -1040,6 +1039,51 @@ function closeBillingModal() {
 }
 
 let billingTrigger = null;
+let readCheckoutDraft = null;
+
+let browserStateDb;
+function browserState(mode, operation) {
+  browserStateDb ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("nano-browser-state", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("records");
+    request.onsuccess = () => {
+      const db = request.result;
+      resolve(db);
+      const cursor = db.transaction("records", "readwrite").objectStore("records").openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        const maxAge = String(row.key).startsWith("checkout:") ? 7 * 86400_000 : 86400_000;
+        if (row.value?.at && Date.now() - row.value.at > maxAge) row.delete();
+        row.continue();
+      };
+    };
+    request.onerror = () => reject(request.error);
+  });
+  return browserStateDb.then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction("records", mode);
+    const request = operation(tx.objectStore("records"));
+    tx.oncomplete = () => resolve(request?.result);
+    tx.onabort = () => reject(request?.error || tx.error);
+  }));
+}
+
+const browserStateGet = key => browserState("readonly", store => store.get(key));
+const browserStatePut = (key, value) => browserState("readwrite", store => store.put(value, key));
+const browserStateDelete = key => browserState("readwrite", store => store.delete(key));
+
+async function takeCheckoutDraft(auth) {
+  if (!paymentReturnReference || auth?.chat_id == null) return null;
+  const key = `checkout:${paymentReturnReference}`;
+  try {
+    const record = await browserStateGet(key);
+    if (!record || record.owner !== String(auth.chat_id) || record.page !== location.pathname) return null;
+    await browserStateDelete(key);
+    return Date.now() - record.at < 7 * 86400_000 ? record.draft : null;
+  } catch {
+    return null;
+  }
+}
 
 async function openBillingModal(options = {}) {
   if (!billingModal) return;
@@ -1231,6 +1275,8 @@ async function handlePayClick() {
   }
 
   try {
+    const owner = lastAuthMe?.chat_id;
+    const draft = readCheckoutDraft?.();
     const { response, data } = await fetchApiJson("/api/payments/create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1239,6 +1285,7 @@ async function handlePayClick() {
         // Сумму не шлём: её считает бэк по этому коду.
         promoCode: appliedPromo?.code || null,
         attribution: { clientId: metrikaClientId, yclid: metrikaClickId },
+        returnPath: location.pathname,
       }),
     });
 
@@ -1247,6 +1294,16 @@ async function handlePayClick() {
     }
     if (!data?.paymentUrl) {
       throw new Error("Провайдер не вернул ссылку на оплату.");
+    }
+
+    if (owner != null && draft && data.paymentRef) {
+      try {
+        await browserStatePut(`checkout:${data.paymentRef}`, {
+          owner: String(owner), page: location.pathname, at: Date.now(), draft,
+        });
+      } catch {
+        window.showToast("Браузер не смог сохранить черновик перед оплатой.", "warning");
+      }
     }
 
     trackGoal("billing_pay_redirect", payParams);
@@ -1732,10 +1789,6 @@ async function refreshSiteHeaderAuth() {
 function extractFirstImagePayload(responseData) {
   if (!responseData || typeof responseData !== "object") return null;
 
-  if (typeof responseData.imageData === "string" && responseData.imageData) {
-    return { data: responseData.imageData, mimeType: "image/png" };
-  }
-
   if (Array.isArray(responseData.images) && responseData.images.length) {
     const item = responseData.images[0];
     if (typeof item === "string" && item)
@@ -1745,6 +1798,10 @@ function extractFirstImagePayload(responseData) {
       const mimeType = item.mimeType || item.mimetype || "image/png";
       if (typeof data === "string" && data) return { data, mimeType };
     }
+  }
+
+  if (typeof responseData.imageData === "string" && responseData.imageData) {
+    return { data: responseData.imageData, mimeType: "image/png" };
   }
 
   const candidates = Array.isArray(responseData?.candidates)
@@ -1768,19 +1825,7 @@ function extractFirstImagePayload(responseData) {
   return null;
 }
 
-async function generateHomeImage(prompt) {
-  const token = getSessionToken();
-  const headers = new Headers();
-  headers.set("Accept", "application/json");
-  headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-
-  const auth = await fetchAuthMeCached({ maxAgeMs: 15000 });
-  if (!auth) {
-    openAuthModal();
-    return { ok: false, code: "UNAUTH" };
-  }
-
+async function homeImagePayload(prompt) {
   const imagesPayload = await Promise.all(
     homeSelectedFiles.map(async (file) => await fileToJpegBase64(file))
   );
@@ -1788,11 +1833,8 @@ async function generateHomeImage(prompt) {
   const payload = {
     prompt,
   };
-  if (homeTransparentBg) {
-    payload.transparentBackground = true;
-  }
-  // «Убрать фон»: без запасных моделей — если GPT не справился, бэк честно откажет
   if (PAGE_GEN === "bg") {
+    payload.transparentBackground = true;
     payload.gptOnly = true;
   }
   if (imagesPayload.length === 1) {
@@ -1801,21 +1843,46 @@ async function generateHomeImage(prompt) {
     payload.images = imagesPayload;
   }
 
-  const response = await fetch(`${apiBase()}/api/generate-image`, {
+  return payload;
+}
+
+function submitHomeImage(id, payload) {
+  return fetchApiJson("/api/generate-image/requests", {
     method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(payload),
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(90_000),
+    body: JSON.stringify({ ...payload, request_id: id }),
   });
+}
 
-  let data = {};
+function loadHomeImage(id) {
+  return fetchApiJson(`/api/generate-image/requests/${id}`, {
+    signal: AbortSignal.timeout(8_000),
+  });
+}
+
+function generationErrorReason(code, status) {
+  if (["GENERATION_SAFETY", "TRANSPARENT_SAFETY"].includes(code)) return "safety";
+  if (["CANCELLED", "CANCELED"].includes(code)) return "cancelled";
+  if (["INVALID_REQUEST_ID", "INVALID_GENERATION_INPUT", "MISSING_IMAGE_DATA"].includes(code)) return "validation";
+  if (code === "BALANCE_RESERVED") return "balance_reserved";
+  if (code === "TRANSPARENT_UNAVAILABLE" || status >= 500) return "technical";
+  return status === 400 || status === 422 ? "validation" : "technical";
+}
+
+async function trackHomeImageOutcome(id, goal, params) {
   try {
-    data = await response.json();
-  } catch {
-    data = {};
+    // Уникальный ключ переживает обновление страницы и общий для вкладок.
+    await browserState("readwrite", store => store.add(Date.now(), `photo-goal:${id}`));
+  } catch (error) {
+    if (error?.name === "ConstraintError") return;
+    try {
+      const key = `nano_photo_goal:${id}`;
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch { /* Метрика не блокирует выдачу результата. */ }
   }
-
-  return { ok: response.ok, status: response.status, data };
+  trackGoal(goal, params);
 }
 
 function hideHomeDownloadLink() {
@@ -1886,13 +1953,6 @@ function setHomeVideoDuration(value) {
   updateHomeCreateButtonLabel();
 }
 
-function setHomeTransparentBg(value) {
-  homeTransparentBg = Boolean(value);
-  document
-    .getElementById("home-photo-transparent")
-    ?.setAttribute("aria-checked", String(homeTransparentBg));
-}
-
 function setHomeMode(mode) {
   homeMode = mode === "video" ? "video" : "photo";
   const isVideo = homeMode === "video";
@@ -1914,9 +1974,6 @@ function setHomeMode(mode) {
   document
     .getElementById("home-video-controls")
     ?.classList.toggle("hidden", !isVideo);
-  document
-    .getElementById("home-photo-transparent")
-    ?.classList.toggle("hidden", isVideo);
   document.querySelectorAll("[data-chips-mode]").forEach((group) => {
     group.classList.toggle(
       "hidden",
@@ -2000,7 +2057,9 @@ function pollHomeVideoStatus(taskId) {
             reject(new Error("INSUFFICIENT_BALANCE"));
             return;
           }
-          reject(new Error(data?.error || "Ошибка статуса видео."));
+          reject(Object.assign(new Error(data?.error || "Ошибка статуса видео."), {
+            code: data?.code, status: response.status,
+          }));
           return;
         }
 
@@ -2012,7 +2071,9 @@ function pollHomeVideoStatus(taskId) {
 
         if (data?.state === "failed") {
           clearHomeVideoPoll();
-          reject(new Error(data?.error || "Ошибка генерации видео."));
+          reject(Object.assign(new Error(data?.error || "Ошибка генерации видео."), {
+            code: data?.code,
+          }));
           return;
         }
 
@@ -2138,10 +2199,10 @@ function bindHomeGenerator() {
   };
   promptEl.addEventListener("input", autoGrowPrompt);
 
-  const setLoading = (on) => {
+  const setLoading = (on, label = "Генерируем…") => {
     btn.disabled = !!on;
     btn.classList.toggle("is-loading", !!on);
-    btn.textContent = on ? "Генерируем…" : btn.dataset.label || "Создать";
+    btn.textContent = on ? label : btn.dataset.label || "Создать";
     if (!on) updateHomeCreateButtonLabel();
     setHomeProgressVisible(!!on);
     attachBtn.disabled = !!on;
@@ -2149,141 +2210,197 @@ function bindHomeGenerator() {
     if (modeToggleVideo) modeToggleVideo.disabled = !!on;
   };
 
-  const runPhoto = async () => {
-    let prompt = "";
-    if (PAGE_GEN === "bg") {
-      prompt = resolveBgPrompt();
-      if (!prompt) return;
-    } else {
-      prompt = String(promptEl.value || "").trim();
-      if (!prompt) {
-        promptEl.setCustomValidity("Введите текст промпта.");
-        promptEl.reportValidity();
-        return;
-      }
-      promptEl.setCustomValidity("");
-    }
-
-    const genParams = { type: PAGE_GEN === "bg" ? "bg" : "photo", page: PAGE_GEN };
-    trackGoal("gen_click", genParams);
-
-    setLoading(true);
-    resetHomeResult();
-    setHomeStatus("Генерация на сервере: обычно до 1–2 минут…", "info");
-
+  const genParams = { type: PAGE_GEN === "bg" ? "bg" : "photo", page: PAGE_GEN };
+  const submissionKey = id => `photo-input:${id}`;
+  const pointerKey = auth => auth?.chat_id == null ? null : `nano_photo:${auth.chat_id}:${PAGE_GEN}`;
+  const remember = (key, id) => {
+    if (!key) return;
     try {
-      const result = await generateHomeImage(prompt);
+      sessionStorage.setItem(key, id);
+      localStorage.setItem(key, id);
+    } catch { /* Рабочий запрос остаётся доступен по ID на сервере. */ }
+  };
+  const forget = (key, id) => {
+    if (!key) return;
+    try {
+      if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key);
+      if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    } catch { /* ignore */ }
+  };
+  const remembered = key => {
+    try { return key && (sessionStorage.getItem(key) || localStorage.getItem(key)); }
+    catch { return null; }
+  };
 
-      if (
-        result?.code === "UNAUTH" ||
-        result?.status === 401 ||
-        result?.status === 403
-      ) {
-        trackGoal("gen_need_auth", genParams);
-        setHomeStatus("\u00A0", "info");
-        openAuthModal();
+  function renderPhoto(first, showModal) {
+    const dataUrl = `data:${first.mimeType};base64,${first.data}`;
+    img.src = dataUrl;
+    img.classList.remove("hidden");
+    const downloadLink = document.getElementById("home-result-download");
+    if (downloadLink) {
+      const ext = { "image/jpeg": "jpg", "image/webp": "webp" }[first.mimeType] || "png";
+      downloadLink.href = dataUrl;
+      downloadLink.download = `nano-banana-${Date.now()}.${ext}`;
+      downloadLink.classList.remove("hidden");
+    }
+    if (showModal) {
+      showHomeResultPanel("photo");
+      openResultModal(dataUrl);
+    } else {
+      document.getElementById("home-result-panel")?.classList.remove("hidden");
+    }
+  }
+
+  let photoRequest = null;
+  let photoBusy = false;
+  function showPhotoReceipt(id, key, receipt, showModal) {
+    const { status, http_status: http, result = {} } = receipt;
+    if (status === "succeeded") {
+      const first = extractFirstImagePayload(result);
+      if (first) {
+        photoRequest.completed = true;
+        clearPendingPrompt();
+        renderPhoto(first, showModal);
+        setHomeStatus("Изображение готово.", "success");
+        void trackHomeImageOutcome(id, "gen_success", {
+          ...genParams, fallback_tier: result.fallbackTier || 1,
+        });
         void refreshSiteHeaderAuth();
         return;
       }
+    }
 
-      if (
-        result?.status === 402 ||
-        result?.data?.code === "INSUFFICIENT_BALANCE"
-      ) {
-        trackGoal("gen_no_balance", genParams);
-        setHomeStatus("\u00A0", "info");
-        void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
+    forget(key, id);
+    photoRequest = null;
+    if (status === "expired") {
+      setHomeStatus("Срок хранения результата истёк.", "info");
+      return;
+    }
+    if (http === 402 && result.code !== "BALANCE_RESERVED") {
+      void trackHomeImageOutcome(id, "gen_no_balance", { ...genParams, reason: "insufficient_balance" });
+      window.showToast(result.error || "Недостаточно генераций. Пополните баланс.", "warning");
+      if (showModal) void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
+      return;
+    }
+    void trackHomeImageOutcome(id, "gen_error", { ...genParams, reason: generationErrorReason(result.code, http) });
+    window.showToast(sanitizeHomeErrorMessage(result.error) || "Не удалось создать изображение.", "error");
+  }
+
+  async function followPhoto(id, key, { submission, showModal } = {}) {
+    photoBusy = true;
+    setLoading(true, "Проверяем статус…");
+    const session = getSessionToken();
+    photoRequest = { id, key, completed: false };
+    let failures = 0;
+    let observed = false;
+    try {
+      for (;;) {
+        if (getSessionToken() !== session) return;
+        try {
+          let { response, data } = await loadHomeImage(id);
+          if (response.status === 401) {
+            setHomeStatus("Войдите в аккаунт, чтобы проверить генерацию.");
+            openAuthModal();
+            return;
+          }
+          if (response.status === 404 && data.status === "not_found") {
+            if (!submission && !observed) submission = await browserStateGet(submissionKey(id)).catch(() => null);
+            if (!submission) {
+              forget(key, id);
+              photoRequest = null;
+              setHomeStatus("Сервер не нашёл запрос. Генерация не подтверждена.");
+              return;
+            }
+            const auth = await fetchAuthMeCached({ maxAgeMs: 15000 });
+            if (!auth || pointerKey(auth) !== key || getSessionToken() !== session) return;
+            ({ response, data } = await submitHomeImage(id, submission.payload));
+          } else if (response.status === 404) {
+            // Старая версия API не поддерживает проверку статуса.
+            setHomeStatus("Проверка генерации пока недоступна. Попробуйте позже.", "error");
+            return;
+          }
+
+          if (response.status === 401) {
+            openAuthModal();
+            setHomeStatus("Войдите в аккаунт, чтобы проверить генерацию.");
+            return;
+          }
+          if (response.status === 400 || response.status === 422) {
+            void browserStateDelete(submissionKey(id)).catch(() => {});
+            showPhotoReceipt(id, key, { status: "failed", http_status: response.status, result: data }, showModal);
+            return;
+          }
+          if (!response.ok || !["running", "succeeded", "failed", "expired"].includes(data.status)) {
+            throw new Error("Status unavailable");
+          }
+          if (!observed) {
+            observed = true;
+            submission = null;
+            void browserStateDelete(submissionKey(id)).catch(() => {});
+          }
+          failures = 0;
+          if (data.status !== "running") {
+            showPhotoReceipt(id, key, data, showModal);
+            return;
+          }
+          setHomeStatus("Генерация выполняется на сервере. Результат можно открыть после обновления страницы.");
+          btn.textContent = "Генерируем…";
+        } catch {
+          failures++;
+          setHomeStatus(observed
+            ? "Связь прервалась. Генерация была запущена, проверяем её статус…"
+            : "Не удалось связаться с сервером. Проверяем, принята ли генерация…");
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(3000 * (failures + 1), 15000)));
+      }
+    } finally {
+      photoBusy = false;
+      setLoading(false);
+    }
+  }
+
+  const runPhoto = async () => {
+    if (photoBusy || btn.disabled) return;
+    if (photoRequest && !photoRequest.completed) {
+      const auth = await fetchAuthMeCached({ maxAgeMs: 15000 });
+      if (auth && pointerKey(auth) === photoRequest.key) {
+        await followPhoto(photoRequest.id, photoRequest.key, { showModal: true });
         return;
       }
+      photoRequest = null;
+    }
+    const prompt = PAGE_GEN === "bg" ? resolveBgPrompt() : String(promptEl.value || "").trim();
+    if (!prompt) {
+      if (PAGE_GEN !== "bg") {
+        promptEl.setCustomValidity("Введите текст промпта.");
+        promptEl.reportValidity();
+      }
+      return;
+    }
 
-      if (
-        result?.status === 422 &&
-        (result?.data?.code === "GENERATION_SAFETY" ||
-          result?.data?.code === "MISSING_IMAGE_DATA")
-      ) {
-        trackGoal("gen_error", { ...genParams, reason: "safety" });
-        window.showToast(
-          result?.data?.error || "Запрос не выполнен.",
-          "error"
-        );
+    promptEl.setCustomValidity("");
+    setLoading(true);
+    trackGoal("gen_click", genParams);
+    try {
+      const auth = await fetchAuthMeCached({ maxAgeMs: 15000 });
+      if (!auth) {
+        trackGoal("gen_need_auth", genParams);
+        openAuthModal();
         return;
       }
-
-      if (result?.status === 422) {
-        trackGoal("gen_error", { ...genParams, reason: "validation" });
-        window.showToast(
-          result?.data?.error || "Запрос не прошёл проверку.",
-          "error"
-        );
-        return;
-      }
-
-      if (!result || !result.ok) {
-        trackGoal("gen_error", { ...genParams, reason: `http_${result?.status || 0}` });
-        const msg = resolveHomeGenerationErrorMessage(
-          result?.data,
-          result?.status
-        );
-        window.showToast(msg, "error");
-        return;
-      }
-
-      setHomeStatus("\u00A0", "info");
-      clearPendingPrompt();
-
-      if (
-        Array.isArray(result.data?.reconnectNotices) &&
-        result.data.reconnectNotices.length
-      ) {
-        window.showToast(result.data.reconnectNotices.join(" "), "info");
-      }
-
-      const first = extractFirstImagePayload(result.data);
-      if (!first) {
-        trackGoal("gen_error", { ...genParams, reason: "empty" });
-        window.showToast(
-          "Сервер не вернул изображение. Попробуйте ещё раз.",
-          "error"
-        );
-        return;
-      }
-
-      const dataUrl = `data:${first.mimeType};base64,${first.data}`;
-      img.src = dataUrl;
-      img.classList.remove("hidden");
-
-      const downloadLink = document.getElementById("home-result-download");
-      if (downloadLink) {
-        const mime = String(first.mimeType || "image/png").toLowerCase();
-        const ext =
-          mime.includes("jpeg") || mime.includes("jpg")
-            ? "jpg"
-            : mime.includes("webp")
-            ? "webp"
-            : mime.includes("png")
-            ? "png"
-            : "png";
-        downloadLink.href = dataUrl;
-        downloadLink.download = `nano-banana-${Date.now()}.${ext}`;
-        downloadLink.classList.remove("hidden");
-      }
-
-      trackGoal("gen_success", genParams);
-      showHomeResultPanel("photo");
-      openResultModal(dataUrl);
-      void refreshSiteHeaderAuth();
-    } catch (error) {
-      trackGoal("gen_error", { ...genParams, reason: "network" });
-      const raw = String(error?.message || "");
-      const netFail = /failed to fetch|load failed|network/i.test(
-        raw.toLowerCase()
-      );
-      window.showToast(
-        netFail
-          ? "Не удалось связаться с сервером. Проверьте сеть и попробуйте снова."
-          : raw || "Ошибка генерации.",
-        "error"
-      );
+      const id = crypto.randomUUID();
+      const key = pointerKey(auth);
+      const submission = { payload: await homeImagePayload(prompt), at: Date.now() };
+      try {
+        await browserStatePut(submissionKey(id), submission);
+      } catch { /* Пока вкладка открыта, повтор POST использует тот же payload и UUID. */ }
+      remember(key, id);
+      resetHomeResult();
+      setHomeStatus("Отправляем запрос генерации…");
+      await followPhoto(id, key, { submission, showModal: true });
+    } catch {
+      trackGoal("gen_error", { ...genParams, reason: "validation" });
+      window.showToast("Не удалось подготовить фото. Прикрепите файл заново.", "error");
     } finally {
       setLoading(false);
     }
@@ -2329,23 +2446,14 @@ function bindHomeGenerator() {
         start?.status === 402 ||
         start?.data?.code === "INSUFFICIENT_BALANCE"
       ) {
-        trackGoal("gen_no_balance", genParams);
+        trackGoal("gen_no_balance", { ...genParams, reason: "insufficient_balance" });
         setHomeStatus(" ", "info");
         void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
         return;
       }
 
-      if (start?.status === 422) {
-        trackGoal("gen_error", { ...genParams, reason: "validation" });
-        window.showToast(
-          start?.data?.error || "Запрос не прошёл проверку.",
-          "error"
-        );
-        return;
-      }
-
       if (!start || !start.ok) {
-        trackGoal("gen_error", { ...genParams, reason: `http_${start?.status || 0}` });
+        trackGoal("gen_error", { ...genParams, reason: generationErrorReason(start?.data?.code, start?.status) });
         window.showToast(
           start?.data?.error || "Не удалось запустить генерацию видео.",
           "error"
@@ -2355,6 +2463,7 @@ function bindHomeGenerator() {
 
       const taskId = start.data?.taskId;
       if (!taskId) {
+        trackGoal("gen_error", { ...genParams, reason: "technical" });
         window.showToast("Сервер не вернул идентификатор задачи.", "error");
         return;
       }
@@ -2364,7 +2473,7 @@ function bindHomeGenerator() {
       const result = await pollHomeVideoStatus(taskId);
 
       if (result?.timedOut) {
-        trackGoal("gen_error", { ...genParams, reason: "timeout" });
+        trackGoal("gen_error", { ...genParams, reason: "technical", stage: "timeout" });
         setHomeStatus(" ", "info");
         window.showToast(
           "Превышено время ожидания видео. Попробуйте проверить позже.",
@@ -2395,14 +2504,14 @@ function bindHomeGenerator() {
     } catch (error) {
       const msg = String(error?.message || "");
       if (msg === "INSUFFICIENT_BALANCE") {
-        trackGoal("gen_no_balance", genParams);
+        trackGoal("gen_no_balance", { ...genParams, reason: "insufficient_balance" });
         void openBillingModal({ silentPricingErrors: true, source: "no_balance" });
         window.showToast(
           "Недостаточно генераций. Пополните баланс.",
           "warning"
         );
       } else {
-        trackGoal("gen_error", { ...genParams, reason: "video_failed" });
+        trackGoal("gen_error", { ...genParams, reason: generationErrorReason(error?.code, error?.status) });
         window.showToast(msg || "Ошибка генерации видео.", "error");
       }
     } finally {
@@ -2410,7 +2519,9 @@ function bindHomeGenerator() {
     }
   };
 
-  const runCurrent = () => (homeMode === "video" ? runVideo() : runPhoto());
+  const runCurrent = () => {
+    if (!btn.disabled) return homeMode === "video" ? runVideo() : runPhoto();
+  };
 
   attachBtn.addEventListener("click", () => {
     fileInput.click();
@@ -2505,7 +2616,13 @@ function bindHomeGenerator() {
 
   document
     .getElementById("home-result-reset")
-    ?.addEventListener("click", resetHomeResult);
+    ?.addEventListener("click", () => {
+      if (!photoBusy && photoRequest) {
+        forget(photoRequest.key, photoRequest.id);
+        photoRequest = null;
+      }
+      resetHomeResult();
+    });
   document
     .getElementById("home-result-animate")
     ?.addEventListener("click", () =>
@@ -2515,10 +2632,6 @@ function bindHomeGenerator() {
     const src = img.getAttribute("src");
     if (src) openResultModal(src);
   });
-  document
-    .getElementById("home-photo-transparent")
-    ?.addEventListener("click", () => setHomeTransparentBg(!homeTransparentBg));
-
   modeTogglePhoto?.addEventListener("click", () => {
     if (btn.disabled) return;
     setHomeMode("photo");
@@ -2536,9 +2649,6 @@ function bindHomeGenerator() {
   setHomeMode(PAGE_GEN === "video" ? "video" : "photo");
 
   const pendingPrompt = PAGE_GEN === "photo" ? takePromptFromUrl() : "";
-  // «Убрать фон» — всегда прозрачный PNG
-  if (PAGE_GEN === "bg") setHomeTransparentBg(true);
-
   if (PAGE_GEN === "video") {
     let carried = "";
     try {
@@ -2566,6 +2676,52 @@ function bindHomeGenerator() {
       );
     }
   }
+
+  readCheckoutDraft = () => ({
+    prompt: promptEl.value, files: [...homeSelectedFiles], duration: homeVideoDuration,
+    mode: homeMode,
+    resultSrc: img.getAttribute("src") || videoEl?.getAttribute("src"),
+    resultKind: img.getAttribute("src") ? "photo" : "video",
+  });
+
+  async function restoreHome() {
+    setLoading(true, "Проверяем…");
+    try {
+      const auth = await fetchAuthMeCached({ maxAgeMs: 15000 });
+      if (!auth) return;
+      const draft = await takeCheckoutDraft(auth);
+      if (draft) {
+        setHomeMode(draft.mode);
+        setHomeVideoDuration(draft.duration);
+        promptEl.value = draft.prompt;
+        homeSelectedFiles = draft.files;
+        updateHomeFilesCount();
+        renderHomePreviews();
+        autoGrowPrompt();
+        syncAppendChips();
+        const restoredImage = draft.resultKind === "photo" && draft.resultSrc
+          ? /^data:(image\/[a-z+]+);base64,([A-Za-z0-9+/=]+)$/i.exec(draft.resultSrc) : null;
+        if (restoredImage) renderPhoto({ mimeType: restoredImage[1], data: restoredImage[2] }, false);
+        if (draft.resultKind === "video" && /^https?:\/\//i.test(draft.resultSrc || "") && videoEl) {
+          videoEl.src = draft.resultSrc;
+          videoEl.classList.remove("hidden");
+          const link = document.getElementById("home-result-download");
+          if (link) {
+            link.href = draft.resultSrc;
+            link.download = "nano-banana-video.mp4";
+            link.classList.remove("hidden");
+          }
+          document.getElementById("home-result-panel")?.classList.remove("hidden");
+        }
+      }
+      const key = pointerKey(auth);
+      const id = remembered(key);
+      if (id && homeMode === "photo") await followPhoto(id, key);
+    } finally {
+      setLoading(false);
+    }
+  }
+  void restoreHome();
 
   btn.addEventListener("click", () => void runCurrent());
   promptEl.addEventListener("keydown", (event) => {
