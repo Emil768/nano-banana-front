@@ -18,6 +18,7 @@
   const form = $("asst-form");
   const input = $("asst-msg");
   const sendBtn = $("asst-send");
+  const webSearchBtn = $("asst-web-search");
   const fileInput = $("asst-file");
   const attachList = $("asst-attach-list");
   const toast = $("toast");
@@ -637,9 +638,9 @@
     return { row, body, textEl };
   }
 
-  function addTyping() {
+  function addTyping(label = "Ассистент думает…") {
     const row = el("div", "asst-typing");
-    row.append(el("span", "asst-typing__ava"), "Ассистент думает…");
+    row.append(el("span", "asst-typing__ava"), el("span", "asst-typing__label", label));
     feedIn.appendChild(row);
     return row;
   }
@@ -1172,6 +1173,7 @@
     loadingHistory = false;
     feed.removeAttribute("aria-busy");
     updateSendButton();
+    setWebSearchArmed(false);
     conversationId = null;
     syncUrl();
     setTitle("Новый чат");
@@ -1190,16 +1192,40 @@
     const { ok, status, data } = await api("/api/assistant/state");
     if (status === 401) {
       authed = false;
+      setWebSearchAvailable(false);
       renderGuestUsage();
       return;
     }
     if (!ok) return;
     lastState = data.state;
+    setWebSearchAvailable(Boolean(data.web_search_enabled));
     setBalance(data.balance);
     setModelLabel(data.model_label);
     renderGreeting(data.username);
     if (Number(data.image_ttl_days) > 0) IMAGE_TTL_DAYS = Number(data.image_ttl_days);
     renderUsage(data.state);
+  }
+
+  /* ---------- Поиск в интернете (на одно следующее сообщение) ---------- */
+
+  let webSearchAvailable = false;
+  let webSearchArmed = false;
+
+  function setWebSearchArmed(on) {
+    webSearchArmed = Boolean(on);
+    if (!webSearchBtn) return;
+    webSearchBtn.setAttribute("aria-pressed", webSearchArmed ? "true" : "false");
+    webSearchBtn.classList.toggle("is-active", webSearchArmed);
+    webSearchBtn.title = webSearchArmed
+      ? "Поиск включён для следующего сообщения (без вложений). Нажми, чтобы выключить"
+      : "Поиск в интернете: включить для одного сообщения";
+  }
+
+  function setWebSearchAvailable(on) {
+    webSearchAvailable = Boolean(on);
+    if (!webSearchBtn) return;
+    webSearchBtn.hidden = !webSearchAvailable;
+    if (!webSearchAvailable) setWebSearchArmed(false);
   }
 
   /* ---------- Отправка ---------- */
@@ -1208,6 +1234,7 @@
     sendBtn.hidden = Boolean(activeTurn);
     stopButton.hidden = !activeTurn;
     sendBtn.disabled = blocked || sending || loadingHistory || isUploading() || !input.value.trim();
+    if (webSearchBtn) webSearchBtn.disabled = blocked || sending || loadingHistory;
   }
 
   function autoGrow() {
@@ -1328,6 +1355,7 @@
       openAuthModal();
       return;
     }
+    setWebSearchArmed(false);
     const photos = all.filter(isPhoto);
     const docs = all.filter((f) => !isPhoto(f) && isReadableFile(f));
     if (photos.length + docs.length < all.length) showToast(UNSUPPORTED_HINT);
@@ -1397,7 +1425,7 @@
     }
   }
 
-  async function send(text, previous = retryTurn, imageOptions = imageOptionsFromForm()) {
+  async function send(text, previous = retryTurn, imageOptions = imageOptionsFromForm(), isRetryAction = false) {
     const message = String(text || "").trim();
     if (!message || sending || loadingHistory || isUploading()) return;
     if (!authed) {
@@ -1421,9 +1449,15 @@
     // Локальные превью остаются в ленте — не освобождаем их при очистке
     const localPhotos = readyPhotos.map((a) => ({ url: a.preview }));
     const signature = JSON.stringify([conversationId, message, imagePaths, filePaths, imageOptions]);
-    const isRetry = previous?.signature === signature;
+    const useWebSearch = isRetryAction && previous ? Boolean(previous.webSearch) : webSearchArmed;
+    const isRetry = previous?.signature === signature && Boolean(previous.webSearch) === useWebSearch;
+    if (useWebSearch && (imagePaths.length || filePaths.length)) {
+      showToast("Поиск в интернете работает без вложений. Убери файлы или выключи поиск.");
+      setWebSearchArmed(false);
+      return;
+    }
     const turn = isRetry ? previous : {
-      id: crypto.randomUUID(), signature, goals: new Set(), imageOptions,
+      id: crypto.randomUUID(), signature, webSearch: useWebSearch, goals: new Set(), imageOptions,
       kind: filePaths.length ? "document" : imagePaths.length ? "image_input" : "text",
     };
     const started = performance.now();
@@ -1462,7 +1496,7 @@
       autoGrow();
       retryTurn = turn;
     };
-    const retry = () => void send(input.value, turn, turn.imageOptions);
+    const retry = () => void send(input.value, turn, turn.imageOptions, true);
     const recordSuccess = (receipt) => {
         const params = { model: receipt.model, elapsed_ms: receipt.elapsed_ms ?? elapsed() };
         if (receipt.text_saved) endGoal(turn, "assistant_response_success", params);
@@ -1489,6 +1523,7 @@
         body: JSON.stringify({
           request_id: turn.id, conversation_id: conversationId, message,
           image_paths: imagePaths, file_paths: filePaths, image_options: turn.imageOptions,
+          ...(useWebSearch ? { web_search: true } : {}),
         }),
       });
 
@@ -1512,6 +1547,10 @@
 
       await readStream(response, {
         meta(data) { conversationMeta = data; },
+        search_status(data) {
+          const lbl = typing.querySelector(".asst-typing__label");
+          if (lbl) lbl.textContent = data?.text || "Ищу источники…";
+        },
         delta(data) {
           const b = ensureBot();
           setBotText(b.textEl, (b.textEl.dataset.raw || "") + (data.text || ""));
@@ -1611,6 +1650,7 @@
       }
       activeTurn = null;
       sending = false;
+      setWebSearchArmed(false); // поиск — строго на одно сообщение, следующий ход снова обычный
       updateSendButton();
       if (!blocked) input.focus({ preventScroll: true });
     }
@@ -1728,6 +1768,12 @@
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
     });
+  });
+
+  webSearchBtn?.addEventListener("click", () => {
+    if (sending || blocked || loadingHistory) return;
+    setWebSearchArmed(!webSearchArmed);
+    input.focus({ preventScroll: true });
   });
 
   $("asst-attach").addEventListener("click", () => {
