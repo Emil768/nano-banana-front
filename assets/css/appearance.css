@@ -1,0 +1,36 @@
+/* Общий переключатель оформления, независимый от цветовой темы. */
+.style-control {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line-12);
+  border-radius: 10px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.style-control:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.style-control select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+:root[data-style-locked] .style-control:has([data-style-select]) { display: none !important; }
+.style-control:has(select:disabled) { opacity: .5; cursor: default; }
+.style-control select:disabled { cursor: default; }
+.style-control svg { pointer-events: none; }
+.sb__head .logo { padding-inline: 0; gap: 6px; }
+.sb__head .ico { flex: none; width: 36px; height: 36px; }
+[data-season] { display: none !important; }
+@media (min-width: 961px) {
+  .sb.collapsed .style-control { order: 100; width: 40px; height: 40px; }
+}
+@media (max-width: 420px) {
+  .mtop .style-control { display: none; }
+}

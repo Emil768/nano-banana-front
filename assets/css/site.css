@@ -1665,17 +1665,17 @@ section[id] {
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f3ee;
-  --sb-bg: #fbf9f6;
+  --bg: #ffffff;
+  --sb-bg: #ffffff;
   --card: #ffffff;
-  --card-line: #e7e1d7;
-  --line: #ebe5dc;
-  --field: #faf8f4;
-  --field-line: #ddd5c8;
-  --ghost: #f2eee7;
-  --ghost-line: #d9d1c4;
-  --muted: #6c6457;
-  --muted-2: #857d70;
+  --card-line: #e2e2e2;
+  --line: #e8e8e8;
+  --field: #ffffff;
+  --field-line: #d5d5d5;
+  --ghost: #ffffff;
+  --ghost-line: #d5d5d5;
+  --muted: #5f5f5f;
+  --muted-2: #727272;
   --text: #1c1914;
   --text-soft: #3b352d;
   --lead: #575046;
@@ -1693,26 +1693,26 @@ section[id] {
   --surface-panel: #ffffff;
   --surface-modal: #ffffff;
   --ink: 28 25 20;
-  --deep: 250 248 244;
+  --deep: 255 255 255;
   --surf: 255 255 255;
   --danger: #c8372a;
   --danger-rgb: 200 55 42;
   --shadow: rgb(60 45 20 / 0.22);
   --accent-text: #8a6400;
   --accent-soft: #8a6400;
-  --nav-text: #4a4439;
-  --placeholder: #9a9284;
-  --panel: #f4f0e9;
-  --hover: #f1ece4;
-  --active: #ece5d9;
-  --ghost-hover: #e9e2d6;
-  --chip-n: #ebe4d8;
+  --nav-text: #444444;
+  --placeholder: #767676;
+  --panel: #ffffff;
+  --hover: #f6f6f6;
+  --active: #f1f1f1;
+  --ghost-hover: #f5f5f5;
+  --chip-n: #f1f1f1;
   --seg-on: #ffffff;
-  --hover-line: #cfc5b4;
-  --drop-bg: #faf8f4;
-  --drop-line: #cdc3b2;
-  --ph-1: #efe9df;
-  --ph-2: #e4dccf;
+  --hover-line: #bcbcbc;
+  --drop-bg: #ffffff;
+  --drop-line: #c6c6c6;
+  --ph-1: #f6f6f6;
+  --ph-2: #e8e8e8;
   --accent-bg: #fbefc8;
   --accent-bg-2: #fdf5da;
   --accent-line: #e0c062;
@@ -3984,6 +3984,19 @@ mark,
   .mtop .logo {
     padding: 0;
     font-size: 15px;
+  }
+
+  .mtop #mobile-auth .b {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+
+  .mtop .ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
   }
 
   .mnav {

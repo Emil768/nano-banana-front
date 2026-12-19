@@ -1,0 +1,260 @@
+/* Сезонные токены и декор. Все правила действуют только для new-year. */
+:root[data-style="new-year"] {
+  --season-evergreen: #80b69d;
+  --season-cranberry: #e58d8d;
+  --season-gold: #e9c574;
+  --season-border: #426c58;
+  --season-wash: #1b2a23;
+}
+:root[data-style="new-year"][data-theme="light"] {
+  --season-evergreen: #276047;
+  --season-cranberry: #a33b46;
+  --season-gold: #967023;
+  --season-border: #a9cdb9;
+  --season-wash: #f2faf5;
+}
+:root[data-style="new-year"] :is(.sb, .mtop, .fb-header) {
+  border-color: var(--season-border);
+}
+:root[data-style="new-year"] :is(.sb__head, .mtop, .fb-header) {
+  background-image: radial-gradient(circle at 8% 8px, var(--season-gold) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 92% 5px, var(--season-cranberry) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 50% 3px, var(--season-evergreen) 1.5px, transparent 2.5px);
+  background-size: 41px 29px, 53px 37px, 67px 29px;
+  background-repeat: repeat-x;
+}
+:root[data-style="new-year"] :is(.logo, .fb-brand) > :first-child {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--season-gold) 55%, transparent));
+}
+/* Шапка Деда Мороза поверх значка, без изменения размера логотипа. */
+:root[data-style="new-year"] :is(.logo, .fb-brand) { position: relative; }
+:root[data-style="new-year"] :is(.logo, .fb-brand)::after {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: calc(50% - 25px);
+  width: 33px;
+  height: 23px;
+  background: url('/assets/images/styles/new-year/santa-hat.svg') center / contain no-repeat;
+  transform: rotate(-12deg);
+  pointer-events: none;
+  z-index: 1;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .18));
+}
+:root[data-style="new-year"] .asst-side__head .logo::after { left: 3px; }
+@media (min-width: 961px) {
+  :root[data-style="new-year"] .sb.collapsed .logo::after {
+    left: -4px; top: calc(50% - 33px); width: 43px; height: 30px;
+  }
+}
+:root[data-style="new-year"] .nav__item.is-on {
+  box-shadow: inset 3px 0 var(--season-evergreen);
+}
+:root[data-style="new-year"] :is(.gen-card, .fb-card) {
+  border-color: var(--season-border);
+  box-shadow: 0 3px 18px color-mix(in srgb, var(--season-evergreen) 12%, transparent);
+}
+:root[data-style="new-year"] .gen-card {
+  background: linear-gradient(180deg, var(--season-wash), var(--card) 90px);
+}
+:root[data-style="new-year"] [data-season="new-year"].season-prompt {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  background: var(--season-wash);
+  border-color: var(--season-border);
+  color: var(--season-evergreen);
+}
+:root[data-style="new-year"] .season-prompt:nth-child(2) { color: var(--season-cranberry); }
+:root[data-style="new-year"] .season-prompt::before { content: "✧"; color: var(--season-gold); }
+:root[data-style="new-year"] .style-control {
+  color: var(--season-evergreen);
+  border-color: var(--season-border);
+}
+
+:root[data-style="new-year"] .hero .eyebrow {
+  border-color: var(--season-border);
+  color: var(--season-evergreen);
+  background: var(--season-wash);
+}
+:root[data-style="new-year"] .hero .eyebrow::after {
+  content: "✳";
+  color: var(--season-gold);
+  font-size: 14px;
+  margin-inline-start: 5px;
+}
+:root[data-style="new-year"] .gen-lbl::before {
+  content: "✳";
+  color: var(--season-evergreen);
+  margin-inline-end: 6px;
+}
+
+/* Первый экран главной. Коллаж и снег являются декоративными слоями. */
+:root[data-style="new-year"] .hero--home {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 35%);
+  grid-template-rows: auto auto auto;
+  column-gap: 24px;
+  align-items: start;
+}
+:root[data-style="new-year"] .hero--home > :is(.eyebrow, .h1, .lead) {
+  grid-column: 1;
+  position: relative;
+  z-index: 1;
+}
+:root[data-style="new-year"] .hero--home > .eyebrow { justify-self: start; }
+:root[data-style="new-year"] .hero--home > .h1 { text-wrap: initial; }
+:root[data-style="new-year"] .hero-collage[data-season="new-year"] {
+  display: block !important;
+  position: relative;
+  grid-column: 2;
+  grid-row: 1 / 4;
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 1.65;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+}
+:root[data-style="new-year"] .hero-collage__photo {
+  position: absolute;
+  width: 38%;
+  aspect-ratio: .79;
+  background-color: #fff;
+  border: 5px solid #fff;
+  border-bottom-width: 16px;
+  border-radius: 2px;
+  box-shadow: 0 7px 17px rgb(22 17 10 / .20), 0 1px 3px rgb(22 17 10 / .12);
+  background-size: cover;
+  background-origin: padding-box;
+  background-clip: padding-box;
+  background-repeat: no-repeat;
+}
+:root[data-style="new-year"] .hero-collage__photo--dog {
+  left: 3%; top: 21%; transform: rotate(-12deg);
+  background-image: url('/assets/images/styles/new-year/dog.webp');
+  background-position: center 36%;
+}
+:root[data-style="new-year"] .hero-collage__photo--portrait {
+  width: 43%; left: 28.5%; top: 10%; transform: rotate(3deg); z-index: 2;
+  background-image: url('/assets/images/styles/new-year/woman.webp');
+  background-position: center 48%;
+}
+:root[data-style="new-year"] .hero-collage__photo--cocoa {
+  right: 3%; top: 22%; transform: rotate(12deg);
+  background-image: url('/assets/images/styles/new-year/cocoa.webp');
+  background-position: center 42%;
+}
+:root[data-style="new-year"] .hero-collage__garland {
+  position: absolute; z-index: 3;
+  width: 100%; height: auto; top: -12%; left: 0;
+  color: var(--season-evergreen);
+  filter: drop-shadow(0 1px 2px rgb(208 150 55 / .26));
+}
+:root[data-style="new-year"] .hero-collage__branch {
+  position: absolute; z-index: 4;
+  width: 35%; height: auto; right: -3%; bottom: -7%;
+  filter: drop-shadow(0 3px 3px rgb(20 30 20 / .15));
+}
+
+/* Снег по всей видимой области главной, за текстом и карточками. */
+:root[data-style="new-year"] .main:has(.page-snow) { isolation: isolate; }
+:root[data-style="new-year"] .page-snow[data-season="new-year"] {
+  display: block !important;
+  position: fixed;
+  inset: 0 0 0 var(--sb-width, 264px);
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+  color: #8caab9;
+}
+:root[data-style="new-year"]:not([data-theme="light"]) .page-snow { color: #e4f0f7; }
+:root[data-style="new-year"] .page-snow > span {
+  position: absolute;
+  top: -18px;
+  left: var(--x);
+  width: var(--size);
+  height: var(--size);
+  color: inherit;
+  opacity: var(--opacity);
+  animation: new-year-snow-fall var(--duration) linear var(--delay) infinite;
+}
+:root[data-style="new-year"] .page-snow > span::before {
+  content: "❄︎";
+  display: block;
+  font-size: var(--size);
+  line-height: 1;
+}
+:root[data-style="new-year"] .page-snow > span:nth-child(3n)::before {
+  content: "";
+  width: calc(var(--size) * .55);
+  height: calc(var(--size) * .55);
+  background: currentColor;
+  border-radius: 50%;
+}
+:root[data-style="new-year"] .page-snow > span:nth-child(1) { --x: 4%; --size: 8px; --opacity: .60; --duration: 20s; --delay: -2s; --drift: 22px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(2) { --x: 17%; --size: 6px; --opacity: .55; --duration: 26s; --delay: -19s; --drift: -30px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(3) { --x: 31%; --size: 6px; --opacity: .62; --duration: 19s; --delay: -6s; --drift: 24px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(4) { --x: 43%; --size: 9px; --opacity: .47; --duration: 29s; --delay: -11s; --drift: -20px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(5) { --x: 55%; --size: 7px; --opacity: .55; --duration: 22s; --delay: -4s; --drift: 25px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(6) { --x: 68%; --size: 8px; --opacity: .45; --duration: 26s; --delay: -17s; --drift: -34px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(7) { --x: 80%; --size: 7px; --opacity: .59; --duration: 17s; --delay: -8s; --drift: 20px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(8) { --x: 94%; --size: 9px; --opacity: .52; --duration: 28s; --delay: -14s; --drift: -18px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(9) { --x: 7%; --size: 6px; --opacity: .55; --duration: 22s; --delay: -18s; --drift: -24px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(10) { --x: 38%; --size: 7px; --opacity: .48; --duration: 27s; --delay: -3s; --drift: 28px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(11) { --x: 76%; --size: 9px; --opacity: .38; --duration: 31s; --delay: -25s; --drift: -24px; }
+:root[data-style="new-year"] .page-snow > span:nth-child(12) { --x: 97%; --size: 7px; --opacity: .59; --duration: 24s; --delay: -10s; --drift: 12px; }
+@keyframes new-year-snow-fall {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  25% { transform: translate3d(var(--drift), 25dvh, 0) rotate(45deg); }
+  50% { transform: translate3d(0, 50dvh, 0) rotate(90deg); }
+  75% { transform: translate3d(calc(var(--drift) * -1), 75dvh, 0) rotate(135deg); }
+  100% { transform: translate3d(0, calc(100dvh + 36px), 0) rotate(180deg); }
+}
+@media (max-width: 960px) {
+  :root[data-style="new-year"] .page-snow[data-season="new-year"] { inset: 60px 0 0; }
+}
+@media (min-width: 1161px) and (max-width: 1350px), (min-width: 701px) and (max-width: 960px) {
+  :root[data-style="new-year"] .hero--home { grid-template-columns: minmax(0, 1fr) minmax(205px, 28%); column-gap: 16px; }
+  :root[data-style="new-year"] .hero-collage__photo { border-width: 4px 4px 12px; }
+}
+@media (min-width: 961px) and (max-width: 1160px) {
+  :root[data-style="new-year"] .hero--home { grid-template-columns: minmax(0, 1fr) 154px; column-gap: 12px; }
+  :root[data-style="new-year"] .hero--home > :is(.h1, .lead) { grid-column: 1 / -1; }
+  :root[data-style="new-year"] .hero--home > .eyebrow { align-self: center; }
+  :root[data-style="new-year"] .hero-collage[data-season="new-year"] { grid-row: 1; aspect-ratio: 2.4; }
+  :root[data-style="new-year"] .hero-collage__photo { border-width: 3px 3px 7px; width: 31%; }
+  :root[data-style="new-year"] .hero-collage__photo--portrait { width: 36%; left: 32%; }
+  :root[data-style="new-year"] :is(.hero-collage__garland, .hero-collage__branch) { display: none; }
+}
+@media (max-width: 700px) {
+  :root[data-style="new-year"] .hero--home { grid-template-columns: minmax(0, 1fr) 107px; column-gap: 8px; row-gap: 12px; }
+  :root[data-style="new-year"] .hero--home > :is(.h1, .lead) { grid-column: 1 / -1; }
+  :root[data-style="new-year"] .hero--home > .eyebrow { align-self: center; }
+  :root[data-style="new-year"] .hero-collage[data-season="new-year"] { grid-row: 1; align-self: center; aspect-ratio: 1.9; }
+  :root[data-style="new-year"] .hero-collage__photo { border-width: 2px 2px 5px; box-shadow: 0 2px 5px rgb(0 0 0 / .2); }
+  :root[data-style="new-year"] :is(.hero-collage__garland, .hero-collage__branch) { display: none; }
+  :root[data-style="new-year"] .page-snow > span:nth-child(n+7) { display: none; }
+  :root[data-style="new-year"] .page-snow > span:nth-child(1) { --x: 3%; }
+  :root[data-style="new-year"] .page-snow > span:nth-child(6) { --x: 94%; }
+  /* Все варианты промптов доступны горизонтальным свайпом, форма остаётся компактной. */
+  :root[data-style="new-year"] .hero--home + .stack .gen-chips[data-chips-mode="photo"] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-bottom: 4px;
+  }
+  :root[data-style="new-year"] .hero--home + .stack .gen-chips[data-chips-mode="photo"] .chip {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 360px), (max-width: 700px) and (max-height: 740px) {
+  :root[data-style="new-year"] .hero--home { grid-template-columns: minmax(0, 1fr); }
+  :root[data-style="new-year"] .hero-collage[data-season="new-year"] { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-style="new-year"] .page-snow[data-season="new-year"] { display: none !important; }
+}

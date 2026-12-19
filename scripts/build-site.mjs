@@ -93,6 +93,8 @@ const THEME_BTN = `      <button class="ico theme-btn" type="button" data-theme-
   '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.9 4.9l1.4 1.4"/><path d="M17.7 17.7l1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.9 19.1l1.4-1.4"/><path d="M17.7 6.3l1.4-1.4"/>'
 ).replace("<svg ", '<svg class="theme-btn__sun" ')}</button>`;
 
+const STYLE_SELECT = `<label class="style-control" title="Оформление сайта">${svg(ICON.palette, 18)}<select data-style-select aria-label="Оформление сайта"></select></label>`;
+
 const LOGO_SVG =
   '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#F2C94C"/><path d="M8 16c4 4 10 3 12-5" stroke="#1a1406" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>';
 
@@ -354,6 +356,8 @@ const tariffVars = loadTariffVars();
 const partials = {
   modals: fill(read("src/partials/modals.html"), tariffVars).replace(/\s+$/, ""),
   result_panel: read("src/partials/result-panel.html").replace(/\s+$/, ""),
+  new_year_hero: read("src/partials/styles/new-year/hero-collage.html").trimEnd(),
+  new_year_snow: read("src/partials/styles/new-year/snow.html").trimEnd(),
 };
 
 const editPrompts = loadEditPrompts();
@@ -387,6 +391,8 @@ for (const file of pageFiles) {
     version,
     index_script_version: indexScriptVersion,
     site_style_version: siteStyleVersion,
+    appearance_css_version: assetVersion("/assets/css/appearance.css"),
+    appearance_js_version: assetVersion("/assets/js/appearance.js"),
     gen: meta.gen || "",
     body_class: meta.body_class || "",
     sb_class: meta.sidebar === "collapsed" ? " collapsed" : "",
@@ -403,6 +409,7 @@ for (const file of pageFiles) {
     logo_svg: LOGO_SVG,
     menu_svg: svg(ICON.menu),
     theme_btn: THEME_BTN,
+    style_select: STYLE_SELECT,
     tg_svg: svg(ICON.tg),
   });
 

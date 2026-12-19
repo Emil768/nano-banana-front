@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="light" data-style="default">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -21,6 +21,8 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Unbounded:wght@600;700&display=swap"
     />
     <link rel="stylesheet" href="/assets/css/feedback.css" />
+    <link rel="stylesheet" href="/assets/css/appearance.css?v=d6359db0c316" />
+    <script src="/assets/js/appearance.js?v=a2d81de1cadc"></script>
   </head>
   <body>
     <div class="fb-glow" aria-hidden="true">
@@ -39,7 +41,11 @@
           />
           <span class="fb-brand__name">Nano Banana</span>
         </a>
-        <a class="fb-back" href="/">← На главную</a>
+        <div class="fb-appearance">
+          <a class="fb-back" href="/">← На главную</a>
+          <button type="button" class="style-control fb-theme" data-theme-toggle aria-label="Сменить тему: светлая или тёмная" title="Светлая / тёмная тема"><span class="fb-theme-sun" aria-hidden="true">☀</span><span class="fb-theme-moon" aria-hidden="true">☾</span></button>
+          <label class="style-control" title="Оформление сайта"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.68-.44-1.12 0-.92.75-1.67 1.67-1.67h2C19.49 16.38 22 13.87 22 10.82 21.97 6.01 17.46 2 12 2z"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="6" r="1"/><circle cx="16" cy="7" r="1"/></svg><select data-style-select aria-label="Оформление сайта"></select></label>
+        </div>
       </div>
     </header>
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="light">
+<html lang="ru" data-theme="light" data-style="default">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -11,18 +11,7 @@
     <meta name="robots" content="{{robots}}" />
     <link rel="canonical" href="{{canonical}}" />
     <meta name="theme-color" content="#fbf9f6" />
-    <script>
-      // По умолчанию светлая тема; тёмная — только если юзер выбрал её сам.
-      // Ставим до отрисовки, чтобы не было мигания.
-      try {
-        if (localStorage.getItem("nano_theme") === "dark") {
-          delete document.documentElement.dataset.theme;
-          document
-            .querySelector('meta[name="theme-color"]')
-            .setAttribute("content", "#131210");
-        }
-      } catch (e) {}
-    </script>
+    <script src="/assets/js/appearance.js?v={{appearance_js_version}}"></script>
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="ru_RU" />
     <meta property="og:site_name" content="Нано Банана" />
@@ -59,6 +48,7 @@
         href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap"
     /></noscript>
     <link rel="stylesheet" href="/assets/css/site.css?v={{site_style_version}}" />
+    <link rel="stylesheet" href="/assets/css/appearance.css?v={{appearance_css_version}}" />
 {{head}}
   </head>
   <body data-gen="{{gen}}" class="{{body_class}}">
@@ -69,6 +59,7 @@
       <div class="sp"></div>
       <div id="mobile-auth"></div>
 {{theme_btn}}
+{{style_select}}
       <button
         class="ico"
         type="button"
@@ -92,6 +83,7 @@
               >{{logo_svg}}Nano Banana</a
             >
 {{theme_btn}}
+{{style_select}}
           </div>
           <nav class="nav" aria-label="Разделы сайта">
 {{sidebar_nav}}

@@ -612,3 +612,28 @@ a:hover {
     animation: none;
   }
 }
+
+/* Цветовая тема у формы отзыва использует тот же выбор, что и остальные страницы. */
+.fb-appearance { display: flex; align-items: center; gap: 8px; }
+.fb-theme { background: transparent; font-size: 20px; font-family: inherit; }
+.fb-theme-sun, :root[data-theme="light"] .fb-theme-moon { display: none; }
+:root[data-theme="light"] .fb-theme-sun { display: inline; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface-panel: #ffffff;
+  --text: #1c1914;
+  --text-2: #555555;
+  --text-3: #727272;
+  --line-07: #e8e8e8;
+  --line-10: #e2e2e2;
+  --line-12: #d5d5d5;
+  --line-16: #bcbcbc;
+  --danger-text: #a52e24;
+}
+:root[data-theme="light"] .fb-input { background: #ffffff; }
+:root[data-theme="light"] .fb-input::placeholder { color: #767676; }
+:root[data-theme="light"] .fb-star { background: #ffffff; color: #767676; }
+:root[data-theme="light"] .fb-star:is(.is-active, .is-hover) { color: #8a6400; background: var(--accent-a12); }
+:root[data-theme="light"] .fb-success { background: #ffffff; box-shadow: none; }
+:root[data-theme="light"] .fb-glow { display: none; }

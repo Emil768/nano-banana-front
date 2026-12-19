@@ -605,28 +605,6 @@ function renderMobileAuth(data) {
   root.appendChild(button);
 }
 
-/* ---------- Светлая / тёмная тема ---------- */
-
-const THEME_KEY = "nano_theme";
-
-function bindThemeToggle() {
-  document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const light = document.documentElement.dataset.theme !== "light";
-      if (light) document.documentElement.dataset.theme = "light";
-      else delete document.documentElement.dataset.theme;
-      document
-        .querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", light ? "#fbf9f6" : "#131210");
-      try {
-        localStorage.setItem(THEME_KEY, light ? "light" : "dark");
-      } catch {
-        /* приватный режим — тема просто не запомнится */
-      }
-    });
-  });
-}
-
 /* ---------- Выдвижное меню (планшет и телефон) ---------- */
 
 function openSidebar() {
@@ -2772,7 +2750,6 @@ document.addEventListener("DOMContentLoaded", () => {
   void initNewsModal();
   bindFaqAccordion();
   bindSidebar();
-  bindThemeToggle();
   void refreshSiteHeaderAuth().then(() => checkPaymentReturn(paymentReturnReference));
   bindHomeGenerator();
   initMetrika();
