@@ -1167,9 +1167,37 @@
   }
 
   .asst-input {
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
     background: var(--sb-bg);
+  }
+
+  .asst-form {
+    gap: 6px;
+    padding: 6px;
+    border-radius: 14px;
+  }
+
+  .asst-form__attach,
+  .asst-form__send,
+  .asst-form__search {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .asst-form__search {
+    padding: 0;
+    justify-content: center;
+  }
+
+  .asst-form__search > span {
+    display: none;
+  }
+
+  .asst-form textarea {
+    min-height: 36px;
+    padding: 6px 4px;
   }
 
   .asst-chips {

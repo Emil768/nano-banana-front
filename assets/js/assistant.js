@@ -1546,7 +1546,13 @@
       }
 
       await readStream(response, {
-        meta(data) { conversationMeta = data; },
+        meta(data) {
+          conversationMeta = data;
+          if (data?.conversation_id) {
+            conversationId = data.conversation_id;
+            syncUrl();
+          }
+        },
         search_status(data) {
           const lbl = typing.querySelector(".asst-typing__label");
           if (lbl) lbl.textContent = data?.text || "Ищу источники…";
@@ -1580,12 +1586,15 @@
           imageError = data;
           if (data.balance != null) setBalance(data.balance);
         },
-        error(data) { failure = data; },
+        error(data) {
+          failure = data;
+          if (data?.code === "WEB_SEARCH_DISABLED") setWebSearchAvailable(false);
+        },
         done(data) {
           terminal = data;
           if (data.failed || data.replayed) return;
           if (conversationMeta) {
-            created = !conversationId;
+            created = !conversations.some((x) => String(x.id) === String(conversationMeta.conversation_id));
             conversationId = conversationMeta.conversation_id;
             syncUrl();
             setTitle(conversationMeta.title);
@@ -1674,6 +1683,9 @@
   }
 
   function handleRequestError(status, data) {
+    if (data?.code === "WEB_SEARCH_DISABLED" || data?.code === "WEB_SEARCH_PAID_ONLY") {
+      setWebSearchAvailable(false);
+    }
     if (status === 401) {
       authed = false;
       renderGuestUsage();

@@ -16,10 +16,13 @@ const WF_PATH = path.join(ROOT, "scripts/n8n-vibe-gpt-web-search-test.json");
 const rawJson = fs.readFileSync(WF_PATH, "utf8");
 const wf = JSON.parse(rawJson);
 
-const PILOT_VARS = Object.freeze({
-  VIBE_SEARCH_PILOT_ENABLED: "true",
-  VIBE_SEARCH_TESTER_TG_IDS: "5001",
-  VIBE_SEARCH_FIXTURES: "false",
+const DEFAULT_PILOT_CFG = Object.freeze({
+  ENABLED: true,
+  TESTERS: [5001],
+  PLANS: ['pro', 'max'],
+  FIXTURES: false,
+  REGION: '',
+  BACKEND_URL: 'http://127.0.0.1:3000',
 });
 
 const tgMessage = ({ chatId = 9001, userId = 5001, messageId = 1, text, caption, voice = false, document = null, photo = null, chatType = "private" } = {}) => {
@@ -44,7 +47,7 @@ const searchOkBody = {
   ],
 };
 
-function makeSetup({ plan = "pro", vars = PILOT_VARS, db = createDb(), httpOpts = {}, tgId = 5001 } = {}) {
+function makeSetup({ plan = "pro", pilotCfg = DEFAULT_PILOT_CFG, rawGuard = false, db = createDb(), httpOpts = {}, tgId = 5001 } = {}) {
   if (plan) setUserPlan(db, tgId, plan);
   const httpMock = createHttpMock({
     onLlm: httpOpts.onLlm || ((body) =>
@@ -55,14 +58,22 @@ function makeSetup({ plan = "pro", vars = PILOT_VARS, db = createDb(), httpOpts 
     onImageHttp: httpOpts.onImageHttp,
     onOtherHttp: httpOpts.onOtherHttp,
   });
-  const sim = createN8nSimulator(wf, { db, telegramFile: httpOpts.telegramFile });
+  const localWf = structuredClone(wf);
+  if (!rawGuard) {
+    const guard = localWf.nodes.find((n) => n.name === "Search Guard");
+    guard.parameters.jsCode = guard.parameters.jsCode.replace(
+      /const PILOT_CFG = \{[^;]*\};/,
+      () => `const PILOT_CFG = ${JSON.stringify(pilotCfg || {})};`
+    );
+  }
+  const sim = createN8nSimulator(localWf, { db, telegramFile: httpOpts.telegramFile });
   return {
     db,
     http: httpMock,
     run: (payload, runOpts = {}) =>
       sim.run({
         payload,
-        vars: runOpts.vars !== undefined ? runOpts.vars : vars,
+        vars: {}, // копия не использует n8n Variables: весь конфиг в PILOT_CFG
         executionId: runOpts.executionId, // каждый раз новый UUID по умолчанию — как новый $execution.id при ретрае Telegram
         hooks: { http: httpMock.handler, postgres: runOpts.postgres },
       }),
@@ -227,11 +238,13 @@ test("«/search» в подписи к фото/файлу или голосов
 /* ---------- 3. Закрытый допуск пилота: флаг, список тестеров, эффективный CONFIG.plan ---------- */
 
 test("допуск /search: по умолчанию флаг выключен и allowlist пуст; чужой не тестер и Free не проходят — 0 платных вызовов", async (t) => {
-  await t.test("без переменных по умолчанию — флаг выключен (0 поиска, 0 LLM)", async () => {
-    const s = makeSetup({ plan: "pro", vars: {} });
+  await t.test("дефолтный JSON без правок (PILOT_CFG ENABLED:false, TESTERS:[]) — флаг выключен (0 поиска, 0 LLM)", async () => {
+    assert.ok(!rawJson.includes("$vars"), "в JSON копии не должно быть обращений к $vars");
+    const s = makeSetup({ plan: "pro", rawGuard: true });
     const r = await s.run(tgMessage({ messageId: 30, text: "/search погода в Москве" }));
     assert.equal(r.error, null);
     assert.equal(r.executed("Search Guard"), true);
+    assert.equal(r.outputOf("Search Guard")[0].reason, "pilot_disabled");
     assert.equal(searchHttpCalls(s), 0);
     assert.equal(searchLlmCalls(s), 0);
     assert.equal(ordinaryLlmCalls(s), 0);
@@ -239,7 +252,7 @@ test("допуск /search: по умолчанию флаг выключен и
   });
 
   await t.test("флаг ON, но tg_id не в allowlist — отказ", async () => {
-    const s = makeSetup({ plan: "pro", vars: { ...PILOT_VARS, VIBE_SEARCH_TESTER_TG_IDS: "9999" } });
+    const s = makeSetup({ plan: "pro", pilotCfg: { ...DEFAULT_PILOT_CFG, TESTERS: [9999] } });
     const r = await s.run(tgMessage({ messageId: 31, text: "/search погода" }));
     assert.equal(r.error, null);
     assert.equal(searchHttpCalls(s), 0);
@@ -576,10 +589,10 @@ test("чувствительный запрос /search и запрос с ли�
 
 /* ---------- 8. Фикстуры по умолчанию (до согласования ключей) ---------- */
 
-test("режим фикстур (VIBE_SEARCH_FIXTURES не 'false'): ответ-заглушка без единого HTTP к поисковому backend", async () => {
+test("режим фикстур (PILOT_CFG.FIXTURES не false): ответ-заглушка без единого HTTP к поисковому backend", async () => {
   const s = makeSetup({
     plan: "pro",
-    vars: { VIBE_SEARCH_PILOT_ENABLED: "true", VIBE_SEARCH_TESTER_TG_IDS: "5001" }, // FIXTURES не задан -> фикстуры!
+    pilotCfg: { ENABLED: true, TESTERS: [5001] }, // FIXTURES не задан -> внутренний дефолт фикстур!
   });
   const r = await s.run(tgMessage({ messageId: 960, text: "/search проверка фикстуры" }));
   assert.equal(r.error, null);
@@ -724,4 +737,31 @@ test("обычное сообщение при исчерпанном бюдже
   assert.equal(ordinaryLlmCalls(s), 0);
   assert.ok(r.executed("API Budget Allowed?"));
   assert.ok(r.userMessages.some((m) => m.node === "TG: API Budget Denied"));
+});
+
+test("лимит 40 слов Яндекса в Search Guard: 41 слово (<400 символов) отклоняется до резерва бюджета и поиска", async () => {
+  const s = makeSetup({ plan: "pro" });
+  const q41 = Array.from({ length: 41 }, (_, i) => `слово${i}`).join(" ");
+  assert.ok(q41.length < 400);
+  const r = await s.run(tgMessage({ messageId: 977, text: `/search ${q41}` }));
+  assert.equal(r.error, null);
+  assert.equal(r.outputOf("Search Guard")[0].reason, "query_too_long");
+  assert.equal(r.executed("Search Reserve API Usage"), false, "резерв бюджета модели не создаётся");
+  assert.equal(r.executed("Search Build Budget"), false);
+  assert.equal(searchHttpCalls(s), 0);
+  assert.equal(searchLlmCalls(s), 0);
+  assert.ok(r.userMessages.some((m) => m.node === "TG: Search notice" && /40 слов/.test(m.text || "")));
+});
+
+test("фоновый typing-loop в тестовой копии выключен и не запускает executeWorkflow подпроцессы", async () => {
+  const typingNode = wf.nodes.find((n) => n.name === "Typing loop: start");
+  assert.equal(typingNode.disabled, true);
+  const s = makeSetup({ plan: "pro" });
+  const r = await s.run(tgMessage({ messageId: 978, text: "обычное сообщение" }));
+  assert.equal(r.error, null);
+  assert.equal(r.executed("Prepare API Usage"), true);
+  // disabled executeWorkflow не исполняет подпроцесс (в симуляторе disabled возвращает batch без вызова workflow)
+  assert.equal(r.executed("Typing: send"), false);
+  assert.equal(r.executed("Typing: wait"), false);
+  assert.equal(searchHttpCalls(s), 0);
 });
