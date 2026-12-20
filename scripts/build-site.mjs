@@ -83,6 +83,7 @@ const ICON = {
   upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
 };
 
@@ -288,6 +289,9 @@ function tariffCards({ plans, tier_days, trial_units }, baseUnits) {
       const comparison = multiplier > 1
         ? `<span class="tariff__note">${svg(ICON.layers)}<span>${limitLabel.format(multiplier)}× лимит «Профи»</span></span>`
         : "";
+      const liveSearch = p.assistant_units
+        ? `<li><span class="tariff__ic">${svg(ICON.globe)}</span><span>Живой поиск</span></li>`
+        : "";
       const reset = p.window_hours === 1 ? "Сброс каждый час" : `Сброс каждые ${hoursLabel.format(p.window_hours)}`;
       const ai = p.assistant_units
         ? `<strong>ИИ-ассистент<br>на ${tier_days} дней</strong><span>${limitLabel.format(p.assistant_units)} единиц за окно</span>${comparison}<span class="tariff__reset">${svg(ICON.reset)}<span>${reset}</span></span>`
@@ -306,7 +310,7 @@ function tariffCards({ plans, tier_days, trial_units }, baseUnits) {
                 </div>
                 <ul class="tariff__list">
                   <li><span class="tariff__ic">${svg(ICON.photo)}</span><span><strong>${p.generations}</strong> генераций фото</span></li>
-                  <li class="tariff__assistant${p.assistant_units ? " tariff__assistant--tier" : ""}"><span class="tariff__ic">${svg(ICON.sparkle)}</span><span class="tariff__ai">${ai}</span></li>
+                  <li class="tariff__assistant${p.assistant_units ? " tariff__assistant--tier" : ""}"><span class="tariff__ic">${svg(ICON.sparkle)}</span><span class="tariff__ai">${ai}</span></li>${liveSearch ? `\n                  ${liveSearch}` : ""}
                 </ul>
                 <button type="button" class="b ${btn}" data-plan-price="${p.price}">Выбрать</button>
               </article>`;
